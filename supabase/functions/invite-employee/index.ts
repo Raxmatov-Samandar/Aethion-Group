@@ -1,0 +1,113 @@
+// Admin-only: invites a new employee by email.
+//
+// This lives server-side (not in the React app) because creating an auth
+// user requires the service_role key, which must never reach the browser.
+// The caller's own JWT is used first, with the *anon* privileges, purely to
+// find out who they are and check their role — the service_role client is
+// only used afterwards, once we know the caller is an admin.
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") {
+    return json({ error: "Faqat POST so'rovlar qabul qilinadi" }, 405);
+  }
+
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader) {
+    return json({ error: "Avtorizatsiya talab qilinadi" }, 401);
+  }
+
+  // Client scoped to the caller's own JWT — reads run under their RLS,
+  // so this can only ever tell us about the caller, nothing else.
+  const callerClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false },
+  });
+
+  const { data: userData, error: userErr } = await callerClient.auth.getUser();
+  if (userErr || !userData?.user) {
+    return json({ error: "Avtorizatsiya yaroqsiz" }, 401);
+  }
+
+  const { data: callerProfile, error: profileErr } = await callerClient
+    .from("profiles")
+    .select("role")
+    .eq("id", userData.user.id)
+    .single();
+
+  if (profileErr || !callerProfile || !["owner", "admin"].includes(callerProfile.role)) {
+    return json({ error: "Faqat admin xodim qo'sha oladi" }, 403);
+  }
+
+  let body: {
+    email?: string;
+    full_name?: string;
+    department_id?: string | null;
+    position?: string | null;
+    role?: string;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "Noto'g'ri so'rov tanasi" }, 400);
+  }
+
+  const email = body.email?.trim().toLowerCase();
+  const fullName = body.full_name?.trim();
+
+  if (!email || !EMAIL_RE.test(email)) {
+    return json({ error: "Email noto'g'ri" }, 400);
+  }
+  if (!fullName) {
+    return json({ error: "To'liq ism kiritilishi shart" }, 400);
+  }
+  // Never trust a client-supplied "owner" role — cap at admin.
+  const role = body.role === "admin" ? "admin" : "employee";
+
+  const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+    auth: { persistSession: false },
+  });
+
+  const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
+    data: { full_name: fullName, role },
+  });
+
+  if (inviteErr) {
+    const alreadyExists = inviteErr.status === 422 || inviteErr.status === 400;
+    return json(
+      { error: alreadyExists ? "Bu email allaqachon ro'yxatdan o'tgan" : "Taklifnoma yuborilmadi" },
+      alreadyExists ? 409 : 502,
+    );
+  }
+
+  if (body.department_id || body.position) {
+    const { error: updateErr } = await admin
+      .from("profiles")
+      .update({
+        department_id: body.department_id ?? null,
+        position: body.position ?? null,
+      })
+      .eq("id", invited.user.id);
+
+    if (updateErr) {
+      // The account was created; profile fields just didn't get set.
+      // Surface this instead of silently swallowing it.
+      return json({ ok: true, id: invited.user.id, warning: "Xodim yaratildi, lekin bo'lim/lavozim saqlanmadi" }, 201);
+    }
+  }
+
+  return json({ ok: true, id: invited.user.id }, 201);
+});

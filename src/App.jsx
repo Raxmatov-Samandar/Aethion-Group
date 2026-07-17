@@ -1,0 +1,1643 @@
+import React, { useState, useEffect } from "react";
+import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
+import {
+  LayoutDashboard, Users, FolderKanban, ListChecks, TrendingUp,
+  Wallet, MessageSquare, Settings, LogOut, Search, Plus,
+  ArrowUpRight, MoreHorizontal, Bell, CheckCircle2, Target, Clock,
+  Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Trash2, Calendar,
+  Loader2, AlertCircle, UserPlus, X
+} from "lucide-react";
+import logo from "./assets/logo.png";
+import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
+import { getCurrentProfile } from "./lib/auth";
+import { listEmployees, listDepartments, inviteEmployee } from "./lib/employees";
+
+/* ---------- Design tokens (Zarss-inspired, adapted for Aethion) ---------- */
+const C = {
+  canvas:   "#E9E6DF",
+  sidebar:  "#1C1C1E",
+  sbText:   "#8A8A90",
+  sbActive: "#FFFFFF",
+  card:     "#FFFFFF",
+  soft:     "#FBFAF7",
+  sage:     "#C7D5AD",
+  sageInk:  "#54692F",
+  butter:   "#F2DD97",
+  butterInk:"#7E621A",
+  peri:     "#ABA6EA",
+  blue:     "#AEC1CC",
+  blueInk:  "#3F5866",
+  ink:      "#242429",
+  sub:      "#9A9AA1",
+  line:     "#EFEDE7",
+  pos:      "#6E9A3E",
+  neg:      "#9A463A",
+  track:    "#EDEAE3",
+  barFill:  "#242429",
+};
+
+const FONT = "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+
+/* ---------- Realistic Aethion data ---------- */
+const NAV = [
+  { icon: LayoutDashboard, label: "Boshqaruv paneli", subtitle: "Jamoa faoliyati" },
+  { icon: Users,           label: "Jamoa",            subtitle: "Xodimlar va rollar" },
+  { icon: FolderKanban,    label: "Loyihalar",         subtitle: "Faol va yakunlangan loyihalar" },
+  { icon: ListChecks,      label: "Vazifalar",         subtitle: "Barcha vazifalar holati" },
+  { icon: TrendingUp,      label: "Samaradorlik",      subtitle: "Jamoa samaradorlik ko'rsatkichlari" },
+  { icon: Wallet,          label: "Moliya",            subtitle: "Balans va tranzaksiyalar" },
+  { icon: MessageSquare,   label: "Xabarlar", badge: 4, subtitle: "Suhbatlar" },
+  { icon: Settings,        label: "Sozlamalar",        subtitle: "Profil va tizim sozlamalari" },
+];
+
+const WEEK = [
+  { d: "Du", v: 9 },
+  { d: "Se", v: 13 },
+  { d: "Ch", v: 19, peak: true },
+  { d: "Pa", v: 11 },
+  { d: "Ju", v: 15 },
+  { d: "Sh", v: 6 },
+  { d: "Ya", v: 4 },
+];
+const WEEK_MAX = 20;
+
+const TASKS = [
+  { name: "Dilnoza Yusupova", project: "AliCargo",  task: "Tracking ekrani UI",        amount: "12 soat", status: "Jarayonda", date: "16 Iyul 2026" },
+  { name: "Jasur Karimov",    project: "LingRow",   task: "AI grading API",            amount: "8 soat",  status: "Bajarildi", date: "15 Iyul 2026" },
+  { name: "Bekzod Rahimov",   project: "AliCargo",  task: "Deploy pipeline",           amount: "5 soat",  status: "To'siqda",  date: "15 Iyul 2026" },
+  { name: "Nigora Tosheva",   project: "AliBrand",  task: "CRM dashboard dizayni",     amount: "10 soat", status: "Bajarildi", date: "14 Iyul 2026" },
+  { name: "Sarvar Aliyev",    project: "LingRow",   task: "Auth xavfsizlik auditi",    amount: "6 soat",  status: "Tekshiruvda",date:"14 Iyul 2026" },
+];
+
+const ALL_TASKS = [
+  ...TASKS,
+  { name: "Malika Nazarova",   project: "AliBrand",    task: "Sprint rejalashtirish",        amount: "4 soat", status: "Jarayonda",  date: "16 Iyul 2026" },
+  { name: "Kamola Saidova",    project: "ZoomSelling", task: "Reels ssenariysi",             amount: "3 soat", status: "Bajarildi",  date: "13 Iyul 2026" },
+  { name: "Otabek Yo'ldoshev", project: "LingRow",     task: "Regression test to'plami",     amount: "7 soat", status: "Tekshiruvda",date: "12 Iyul 2026" },
+  { name: "Jasur Karimov",     project: "LingRow",     task: "Rate limiting middleware",     amount: "5 soat", status: "To'siqda",   date: "16 Iyul 2026" },
+  { name: "Dilnoza Yusupova",  project: "AliCargo",    task: "Onboarding ekranlari",         amount: "9 soat", status: "Jarayonda",  date: "17 Iyul 2026" },
+  { name: "Nigora Tosheva",    project: "AliBrand",    task: "Mobil responsive tuzatish",    amount: "4 soat", status: "Bajarildi",  date: "11 Iyul 2026" },
+  { name: "Sarvar Aliyev",     project: "LingRow",     task: "Penetratsion test hisoboti",   amount: "6 soat", status: "Tekshiruvda",date: "10 Iyul 2026" },
+];
+
+const STATUS_STYLE = {
+  "Bajarildi":       { dot: "#6E9A3E", text: "#54692F" },
+  "Jarayonda":       { dot: "#C9A227", text: "#8E6E12" },
+  "To'siqda":        { dot: "#C56A5C", text: "#9A463A" },
+  "Tekshiruvda":     { dot: "#7B76C9", text: "#565199" },
+  "Rejalashtirilgan":{ dot: "#7B93C9", text: "#3F5A99" },
+};
+
+const DIST = [
+  { name: "LingRow",     value: 38, color: "#ABA6EA" },
+  { name: "AliCargo",    value: 31, color: "#F2DD97" },
+  { name: "ZoomSelling", value: 18, color: "#C7D5AD" },
+  { name: "AliBrand",    value: 13, color: "#AEC1CC" },
+];
+
+const FEED = [
+  { name: "Jasur Karimov",   act: "LingRow API'ni yakunladi",       time: "5 daqiqa oldin",  tag: "+8 soat" },
+  { name: "Dilnoza Yusupova",act: "AliCargo commit yubordi",        time: "12 daqiqa oldin", tag: "+3 soat" },
+  { name: "Bekzod Rahimov",  act: "Deploy xatosini belgiladi",      time: "20 daqiqa oldin", tag: "To'siq" },
+  { name: "Nigora Tosheva",  act: "CRM dizaynini topshirdi",        time: "40 daqiqa oldin", tag: "+10 soat" },
+  { name: "Kamola Saidova",  act: "Reels kontent tayyorladi",       time: "1 soat oldin",    tag: "+4 soat" },
+  { name: "Otabek Yo'ldoshev",act:"QA test hisobotini yozdi",       time: "2 soat oldin",    tag: "+5 soat" },
+];
+
+const TEAM = [
+  { name: "Dilnoza Yusupova",  role: "UI/UX dizayner",       dept: "AliCargo",    status: "Onlayn", workload: 82, tasks: 6 },
+  { name: "Jasur Karimov",     role: "Backend dasturchi",    dept: "LingRow",     status: "Onlayn", workload: 91, tasks: 8 },
+  { name: "Bekzod Rahimov",    role: "DevOps muhandis",      dept: "AliCargo",    status: "Band",   workload: 64, tasks: 4 },
+  { name: "Nigora Tosheva",    role: "Frontend dasturchi",   dept: "AliBrand",    status: "Onlayn", workload: 77, tasks: 5 },
+  { name: "Sarvar Aliyev",     role: "Xavfsizlik muhandisi", dept: "LingRow",     status: "Oflayn", workload: 45, tasks: 3 },
+  { name: "Kamola Saidova",    role: "SMM mutaxassisi",      dept: "ZoomSelling", status: "Onlayn", workload: 58, tasks: 7 },
+  { name: "Otabek Yo'ldoshev", role: "QA muhandisi",         dept: "LingRow",     status: "Band",   workload: 70, tasks: 5 },
+  { name: "Malika Nazarova",   role: "Loyiha menejeri",      dept: "AliBrand",    status: "Onlayn", workload: 88, tasks: 9 },
+];
+
+const DEPT_DIST = [
+  { name: "LingRow",     value: 37, color: "#ABA6EA" },
+  { name: "AliCargo",    value: 25, color: "#F2DD97" },
+  { name: "AliBrand",    value: 25, color: "#C7D5AD" },
+  { name: "ZoomSelling", value: 13, color: "#AEC1CC" },
+];
+
+const PROJECTS = [
+  { name: "AliCargo",    desc: "Xalqaro yetkazib berish va tracking platformasi",   progress: 72, deadline: "28 Iyul 2026",    budget: "$4,200", status: "Jarayonda",       team: ["Dilnoza Yusupova", "Bekzod Rahimov", "Otabek Yo'ldoshev"] },
+  { name: "LingRow",     desc: "AI asosidagi til o'rganish ilovasi",                progress: 58, deadline: "5 Avgust 2026",   budget: "$6,800", status: "Jarayonda",       team: ["Jasur Karimov", "Sarvar Aliyev", "Otabek Yo'ldoshev"] },
+  { name: "AliBrand",    desc: "Brendlar uchun CRM va marketing paneli",            progress: 91, deadline: "20 Iyul 2026",    budget: "$3,100", status: "Tekshiruvda",     team: ["Nigora Tosheva", "Malika Nazarova"] },
+  { name: "ZoomSelling", desc: "Reels va kontent marketing avtomatlashtirish",      progress: 34, deadline: "15 Sentabr 2026", budget: "$2,450", status: "Rejalashtirilgan",team: ["Kamola Saidova", "Malika Nazarova"] },
+];
+
+const PROJECT_FILTERS = ["Barchasi", "Jarayonda", "Tekshiruvda", "Rejalashtirilgan"];
+
+const PERFORMANCE = [
+  { name: "Jasur Karimov",     completed: 34, onTime: 94 },
+  { name: "Malika Nazarova",   completed: 29, onTime: 88 },
+  { name: "Nigora Tosheva",    completed: 27, onTime: 91 },
+  { name: "Dilnoza Yusupova",  completed: 25, onTime: 85 },
+  { name: "Otabek Yo'ldoshev", completed: 22, onTime: 96 },
+  { name: "Kamola Saidova",    completed: 20, onTime: 80 },
+  { name: "Bekzod Rahimov",    completed: 18, onTime: 75 },
+  { name: "Sarvar Aliyev",     completed: 14, onTime: 90 },
+];
+
+const TRANSACTIONS = [
+  { name: "AliCargo — dasturlash to'lovi", type: "in",  amount: "+$1,200", date: "16 Iyul 2026", status: "To'landi" },
+  { name: "Jasur Karimov — oylik maosh",   type: "out", amount: "-$650",   date: "15 Iyul 2026", status: "To'landi" },
+  { name: "LingRow — server xarajati",     type: "out", amount: "-$180",   date: "14 Iyul 2026", status: "To'landi" },
+  { name: "AliBrand — dizayn xizmati",     type: "in",  amount: "+$850",   date: "13 Iyul 2026", status: "Kutilmoqda" },
+  { name: "Nigora Tosheva — bonus",        type: "out", amount: "-$200",   date: "12 Iyul 2026", status: "To'landi" },
+  { name: "ZoomSelling — kontent paketi",  type: "in",  amount: "+$430",   date: "11 Iyul 2026", status: "To'landi" },
+];
+
+const FIN_DIST = [
+  { name: "AliCargo",    value: 34, color: "#F2DD97" },
+  { name: "LingRow",     value: 28, color: "#ABA6EA" },
+  { name: "AliBrand",    value: 22, color: "#C7D5AD" },
+  { name: "ZoomSelling", value: 16, color: "#AEC1CC" },
+];
+
+const CONVERSATIONS = [
+  { name: "Jasur Karimov",     last: "API endpoint tayyor, tekshirib chiqasizmi?",  time: "5 daq",  unread: 2 },
+  { name: "Dilnoza Yusupova",  last: "Tracking ekrani dizaynini yubordim",          time: "24 daq", unread: 0 },
+  { name: "Bekzod Rahimov",    last: "Deploy xatosi hal qilindi.",                  time: "1 soat", unread: 0 },
+  { name: "Nigora Tosheva",    last: "CRM dashboard uchun fikringiz kerak",         time: "2 soat", unread: 1 },
+  { name: "Malika Nazarova",   last: "Ertangi uchrashuv soat 10:00 da",             time: "3 soat", unread: 0 },
+  { name: "Kamola Saidova",    last: "Reels tayyor, ko'rib chiqing",                time: "Kecha",  unread: 0 },
+];
+
+const CHAT = [
+  { from: "them", text: "Salom! LingRow uchun API endpointlarini tugatdim.",  time: "10:12" },
+  { from: "them", text: "Grading logikasi ham qo'shildi, test qilib ko'rdim.", time: "10:13" },
+  { from: "me",   text: "Zo'r! Pull request tashladingmi?",                   time: "10:15" },
+  { from: "them", text: "Ha, #142 da. Tekshirib chiqing.",                    time: "10:16" },
+  { from: "me",   text: "Ko'rib chiqaman va bugun javob beraman.",            time: "10:20" },
+];
+
+function chatFor(conv, idx) {
+  if (idx === 0) return CHAT;
+  return [
+    { from: "them", text: conv.last, time: conv.time },
+    { from: "me",   text: "Xabaringiz uchun rahmat, ko'rib chiqaman.", time: "hozir" },
+  ];
+}
+
+/* ---------- Avatar (initials, no photos, no emoji) ---------- */
+const AV_COLORS = [
+  ["#D9C3E8", "#6A4E86"], ["#C7D5AD", "#54692F"], ["#F2DD97", "#7E621A"],
+  ["#AEC1CC", "#3F5866"], ["#EAC6C0", "#8A473C"], ["#ABA6EA", "#3F3A85"],
+];
+function initials(name) {
+  return name.split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase();
+}
+function avColor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return AV_COLORS[h % AV_COLORS.length];
+}
+function Avatar({ name, size = 40 }) {
+  const [bg, fg] = avColor(name);
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: size, background: bg, color: fg,
+      display: "flex", alignItems: "center", justifyContent: "center",
+      fontWeight: 700, fontSize: size * 0.36, flexShrink: 0, letterSpacing: "0.02em",
+    }}>
+      {initials(name)}
+    </div>
+  );
+}
+
+/* ---------- Small sparkline (inline SVG) ---------- */
+function Spark({ color, points }) {
+  const w = 132, h = 34, max = Math.max(...points), min = Math.min(...points);
+  const path = points.map((p, i) => {
+    const x = (i / (points.length - 1)) * w;
+    const y = h - ((p - min) / (max - min || 1)) * (h - 6) - 3;
+    return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  return (
+    <svg width={w} height={h} style={{ display: "block" }}>
+      <path d={path} fill="none" stroke={color} strokeWidth="2.4"
+        strokeLinecap="round" strokeLinejoin="round" opacity="0.85" />
+    </svg>
+  );
+}
+
+/* ---------- Stat card ---------- */
+function StatCard({ tint, ink, icon: Icon, label, value, delta, spark }) {
+  return (
+    <div style={{
+      background: tint, borderRadius: 22, padding: "18px 20px 16px",
+      flex: 1, minWidth: 0, display: "flex", flexDirection: "column",
+      justifyContent: "space-between", minHeight: 168,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{
+            width: 26, height: 26, borderRadius: 8, background: "rgba(255,255,255,0.55)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }}>
+            <Icon size={15} color={ink} strokeWidth={2.2} />
+          </div>
+          <span style={{ color: ink, fontWeight: 600, fontSize: 13.5 }}>{label}</span>
+        </div>
+        {delta && (
+          <span style={{
+            background: "rgba(255,255,255,0.6)", color: ink, fontWeight: 700,
+            fontSize: 11.5, padding: "3px 9px", borderRadius: 20,
+          }}>{delta}</span>
+        )}
+      </div>
+      <div>
+        <div style={{ color: ink, fontWeight: 800, fontSize: 30, letterSpacing: "-0.02em" }}>{value}</div>
+        <div style={{ marginTop: 6 }}><Spark color={ink} points={spark} /></div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Weekly activity bars (pill progress, matches reference) ---------- */
+function ActivityBars() {
+  return (
+    <div style={{
+      background: C.card, borderRadius: 24, padding: "22px 24px 18px", flex: 1, minWidth: 0,
+    }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
+        <div>
+          <div style={{ color: C.sub, fontSize: 13, fontWeight: 500 }}>Shu haftadagi faollik</div>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 26, letterSpacing: "-0.02em", marginTop: 2 }}>
+            + 18,4%
+          </div>
+        </div>
+        <button style={{
+          border: "none", background: "transparent", color: C.sub, fontSize: 12.5,
+          fontWeight: 600, cursor: "pointer", marginTop: 4,
+        }}>Barcha statistika</button>
+      </div>
+
+      <div style={{ display: "flex", gap: 16, marginTop: 20 }}>
+        {/* y axis */}
+        <div style={{
+          display: "flex", flexDirection: "column", justifyContent: "space-between",
+          height: 190, paddingBottom: 22,
+        }}>
+          {[20, 15, 10, 5, 0].map(t => (
+            <span key={t} style={{ color: C.sub, fontSize: 11, fontWeight: 500 }}>{t}</span>
+          ))}
+        </div>
+        {/* bars */}
+        <div style={{ flex: 1, display: "flex", alignItems: "flex-end", gap: "3.2%", height: 212 }}>
+          {WEEK.map((b, i) => {
+            const pct = (b.v / WEEK_MAX) * 100;
+            return (
+              <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                <div style={{ position: "relative", width: "100%", maxWidth: 42, height: 190 }}>
+                  {b.peak && (
+                    <div style={{
+                      position: "absolute", top: -8, left: "50%", transform: "translate(-50%,-100%)",
+                      background: C.card, color: C.ink, fontWeight: 700, fontSize: 12,
+                      padding: "6px 10px", borderRadius: 10, whiteSpace: "nowrap",
+                      boxShadow: "0 8px 20px rgba(30,30,35,0.14)", border: `1px solid ${C.line}`,
+                    }}>
+                      {b.v} vazifa
+                      <span style={{
+                        position: "absolute", bottom: -4, left: "50%", transform: "translateX(-50%) rotate(45deg)",
+                        width: 8, height: 8, background: C.card, borderRight: `1px solid ${C.line}`,
+                        borderBottom: `1px solid ${C.line}`,
+                      }} />
+                    </div>
+                  )}
+                  {/* track */}
+                  <div style={{
+                    position: "absolute", inset: 0, background: C.track, borderRadius: 22,
+                  }} />
+                  {/* fill */}
+                  <div style={{
+                    position: "absolute", left: 0, right: 0, bottom: 0, height: `${pct}%`,
+                    background: b.peak ? C.barFill : C.barFill, borderRadius: 22,
+                    transition: "height 600ms cubic-bezier(0.23,1,0.32,1)",
+                  }}>
+                    {b.peak && (
+                      <div style={{
+                        position: "absolute", top: -5, left: "50%", transform: "translate(-50%,-50%)",
+                        width: 12, height: 12, borderRadius: 12, background: C.card,
+                        border: `2.5px solid ${C.barFill}`,
+                      }} />
+                    )}
+                  </div>
+                </div>
+                <span style={{ color: C.sub, fontSize: 12, fontWeight: 500, marginTop: 10 }}>{b.d}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Tasks table ---------- */
+function TasksTable() {
+  return (
+    <div style={{ background: C.card, borderRadius: 24, padding: "22px 8px 10px" }}>
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        padding: "0 16px 16px",
+      }}>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 18 }}>So'nggi vazifalar</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{
+            border: `1px solid ${C.line}`, borderRadius: 20, padding: "6px 12px",
+            color: C.sub, fontSize: 11.5, fontWeight: 500,
+          }}>Har 3 soatda yangilanadi</span>
+          <button style={{
+            border: "none", background: "transparent", color: C.sub,
+            fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+          }}>Barchasini ko'rish</button>
+        </div>
+      </div>
+
+      {TASKS.map((t, i) => {
+        const s = STATUS_STYLE[t.status];
+        const active = i === 1;
+        return (
+          <div key={i} style={{
+            display: "flex", alignItems: "center", gap: 14, padding: "12px 16px",
+            borderRadius: 16, margin: "0 8px",
+            background: active ? C.soft : "transparent",
+            boxShadow: active ? "0 6px 18px rgba(30,30,35,0.05)" : "none",
+          }}>
+            <Avatar name={t.name} size={38} />
+            <div style={{ flex: 1.4, minWidth: 0 }}>
+              <div style={{ color: C.ink, fontWeight: 700, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</div>
+              <div style={{ color: C.sub, fontSize: 12, marginTop: 1 }}>{t.task}</div>
+            </div>
+            <div style={{ flex: 0.8, color: C.ink, fontWeight: 600, fontSize: 13 }}>{t.project}</div>
+            <div style={{ flex: 0.7, color: C.ink, fontWeight: 700, fontSize: 13 }}>{t.amount}</div>
+            <div style={{ flex: 0.9, display: "flex", alignItems: "center", gap: 7 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 8, background: s.dot }} />
+              <span style={{ color: s.text, fontWeight: 600, fontSize: 12.5 }}>{t.status}</span>
+            </div>
+            <div style={{ flex: 0.9, color: C.sub, fontSize: 12.5, textAlign: "right" }}>{t.date}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Donut (generic: work distribution, department split, expense split) ---------- */
+function DonutCard({ title, subtitle, data, centerLabel, centerValue }) {
+  return (
+    <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
+        <div>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>{title}</div>
+          <div style={{ color: C.sub, fontSize: 12.5, marginTop: 2 }}>{subtitle}</div>
+        </div>
+        <button style={{
+          width: 30, height: 30, borderRadius: 10, border: `1px solid ${C.line}`,
+          background: C.card, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer",
+        }}>
+          <MoreHorizontal size={16} color={C.sub} />
+        </button>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
+        <div style={{ position: "relative", width: 150, height: 150, flexShrink: 0 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart>
+              <Pie data={data} dataKey="value" innerRadius={52} outerRadius={72}
+                startAngle={90} endAngle={-270} paddingAngle={3} stroke="none">
+                {data.map((e, i) => <Cell key={i} fill={e.color} />)}
+              </Pie>
+            </PieChart>
+          </ResponsiveContainer>
+          <div style={{
+            position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center",
+          }}>
+            <span style={{ color: C.sub, fontSize: 11.5, fontWeight: 500 }}>{centerLabel}</span>
+            <span style={{ color: C.ink, fontWeight: 800, fontSize: 21, letterSpacing: "-0.02em" }}>{centerValue}</span>
+          </div>
+        </div>
+
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 13, paddingLeft: 4 }}>
+          {data.map((d, i) => (
+            <div key={i}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 5 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 3, background: d.color }} />
+                  <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 600 }}>{d.name}</span>
+                </div>
+                <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 700 }}>{d.value}%</span>
+              </div>
+              <div style={{ height: 5, borderRadius: 6, background: C.track, overflow: "hidden" }}>
+                <div style={{ width: `${d.value}%`, height: "100%", borderRadius: 6, background: d.color }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Activity feed ---------- */
+function ActivityFeed() {
+  return (
+    <div style={{ background: C.card, borderRadius: 24, padding: "22px 20px 12px", flex: 1 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>So'nggi faollik</div>
+        <button style={{
+          border: "none", background: "transparent", color: C.sub,
+          fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+        }}>Barchasi</button>
+      </div>
+      {FEED.map((f, i) => {
+        const block = f.tag === "To'siq";
+        return (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 4px" }}>
+            <Avatar name={f.name} size={38} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ color: C.ink, fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+              <div style={{ color: C.sub, fontSize: 12, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.act}</div>
+              <div style={{ color: C.sub, fontSize: 11, marginTop: 1 }}>{f.time}</div>
+            </div>
+            <span style={{
+              color: block ? "#9A463A" : C.pos, fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap",
+            }}>{f.tag}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Shared: topbar, toggle, field, filter pills ---------- */
+function Topbar({ title, subtitle }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+      <div>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 22, letterSpacing: "-0.02em" }}>{title}</div>
+        <div style={{ color: C.sub, fontSize: 13, marginTop: 2 }}>{subtitle} · 17 Iyul 2026</div>
+      </div>
+      <div style={{
+        flex: 1, maxWidth: 380, marginLeft: "auto", display: "flex", alignItems: "center",
+        gap: 10, background: C.card, borderRadius: 14, padding: "11px 16px",
+      }}>
+        <Search size={17} color={C.sub} />
+        <span style={{ color: C.sub, fontSize: 13.5 }}>Jamoa, loyiha yoki vazifa qidirish</span>
+      </div>
+      <button style={{
+        width: 44, height: 44, borderRadius: 14, background: C.card, border: "none",
+        display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", position: "relative",
+      }}>
+        <Bell size={18} color={C.ink} />
+        <span style={{ position: "absolute", top: 12, right: 13, width: 7, height: 7, borderRadius: 7, background: "#C56A5C" }} />
+      </button>
+    </div>
+  );
+}
+
+function Toggle({ defaultOn = false }) {
+  const [on, setOn] = useState(defaultOn);
+  return (
+    <button onClick={() => setOn(!on)} style={{
+      width: 42, height: 24, borderRadius: 24, border: "none", cursor: "pointer",
+      background: on ? C.sageInk : C.track, position: "relative", transition: "background 160ms", padding: 0, flexShrink: 0,
+    }}>
+      <span style={{
+        position: "absolute", top: 3, left: on ? 21 : 3, width: 18, height: 18, borderRadius: 18,
+        background: "#fff", transition: "left 160ms", boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+      }} />
+    </button>
+  );
+}
+
+function SettingRow({ label, desc, control }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 0", borderBottom: `1px solid ${C.line}`, gap: 20 }}>
+      <div>
+        <div style={{ color: C.ink, fontWeight: 600, fontSize: 13.5 }}>{label}</div>
+        {desc && <div style={{ color: C.sub, fontSize: 12, marginTop: 2 }}>{desc}</div>}
+      </div>
+      {control}
+    </div>
+  );
+}
+
+function Field({ label, value, icon: Icon }) {
+  return (
+    <div>
+      <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>{label}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12, padding: "11px 14px" }}>
+        {Icon && <Icon size={15} color={C.sub} />}
+        <span style={{ color: C.ink, fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{value}</span>
+      </div>
+    </div>
+  );
+}
+
+function FilterPills({ value, onChange, options }) {
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      {options.map(o => (
+        <button key={o} onClick={() => onChange(o)} style={{
+          border: "none", cursor: "pointer", padding: "9px 16px", borderRadius: 20,
+          background: value === o ? C.ink : C.card, color: value === o ? "#fff" : C.sub,
+          fontWeight: 600, fontSize: 12.5,
+        }}>{o}</button>
+      ))}
+    </div>
+  );
+}
+
+function IconButton({ icon: Icon, label, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      display: "flex", alignItems: "center", gap: 6, border: "none", cursor: "pointer",
+      background: C.ink, color: "#fff", borderRadius: 12, padding: "10px 16px",
+      fontWeight: 700, fontSize: 12.5,
+    }}>
+      <Icon size={14} /> {label}
+    </button>
+  );
+}
+
+/* ---------- Sidebar ---------- */
+const ROLE_LABEL = { owner: "Asoschi", admin: "Administrator", employee: "Xodim" };
+
+function Sidebar({ active, setActive, profile, profileLoading }) {
+  const displayName = profile?.full_name || "...";
+  const displaySubtitle = profile
+    ? [profile.position || ROLE_LABEL[profile.role], "Aethion Group"].filter(Boolean).join(" · ")
+    : "Yuklanmoqda...";
+  return (
+    <div style={{
+      width: 244, background: C.sidebar, borderRadius: 28, padding: "26px 18px",
+      display: "flex", flexDirection: "column", flexShrink: 0, minHeight: 0,
+    }}>
+      {/* logo */}
+      <div style={{ marginBottom: 26, height: 44, flexShrink: 0, display: "flex", alignItems: "center", padding: "0 8px" }}>
+        <img src={logo} alt="Aethion Group" style={{ width: "auto", height: "100%", display: "block" }} />
+      </div>
+
+      {/* profile */}
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginBottom: 26, opacity: profileLoading ? 0.6 : 1 }}>
+        <div style={{ padding: 3, borderRadius: 60, border: "1.5px solid rgba(255,255,255,0.14)" }}>
+          <Avatar name={displayName === "..." ? "?" : displayName} size={62} />
+        </div>
+        <div style={{ color: C.sbText, fontSize: 12, marginTop: 12 }}>Xush kelibsiz,</div>
+        <div style={{ color: "#fff", fontWeight: 700, fontSize: 15.5, marginTop: 2 }}>{displayName}</div>
+        <div style={{ color: C.sbText, fontSize: 11.5, marginTop: 2 }}>{displaySubtitle}</div>
+      </div>
+
+      {/* nav */}
+      <div className="aethion-scroll" style={{ display: "flex", flexDirection: "column", gap: 3, flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {NAV.map((n, i) => {
+          const on = i === active;
+          return (
+            <button key={i} onClick={() => setActive(i)} style={{
+              display: "flex", alignItems: "center", gap: 12, padding: "11px 14px",
+              borderRadius: 13, border: "none", cursor: "pointer", position: "relative",
+              background: on ? "rgba(255,255,255,0.08)" : "transparent",
+              color: on ? C.sbActive : C.sbText, fontWeight: on ? 700 : 500,
+              fontSize: 13.5, textAlign: "left", transition: "background 160ms, color 160ms",
+            }}>
+              {on && <span style={{
+                position: "absolute", left: -18, top: "50%", transform: "translateY(-50%)",
+                width: 3.5, height: 22, borderRadius: 4, background: "#F2DD97",
+              }} />}
+              <n.icon size={18} strokeWidth={on ? 2.4 : 2} />
+              <span style={{ flex: 1 }}>{n.label}</span>
+              {n.badge && (
+                <span style={{
+                  background: "#ABA6EA", color: "#fff", fontSize: 11, fontWeight: 700,
+                  minWidth: 20, height: 20, borderRadius: 20, display: "flex",
+                  alignItems: "center", justifyContent: "center", padding: "0 6px",
+                }}>{n.badge}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <button onClick={signOut} style={{
+        display: "flex", alignItems: "center", gap: 12, padding: "11px 14px",
+        borderRadius: 13, border: "none", cursor: "pointer", background: "transparent",
+        color: C.sbText, fontWeight: 500, fontSize: 13.5, marginTop: 8,
+      }}>
+        <LogOut size={18} strokeWidth={2} />
+        Chiqish
+      </button>
+    </div>
+  );
+}
+
+/* ---------- View: Boshqaruv paneli (Dashboard) ---------- */
+function DashboardView() {
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Boshqaruv paneli" subtitle="Jamoa faoliyati" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ display: "flex", gap: 16 }}>
+            <StatCard tint={C.sage} ink={C.sageInk} icon={FolderKanban}
+              label="Faol loyihalar" value="4" delta="+1"
+              spark={[2, 3, 2.5, 3.4, 3, 4, 4.2]} />
+            <StatCard tint={C.butter} ink={C.butterInk} icon={ListChecks}
+              label="Bajarilgan vazifalar" value="68" delta="+23%"
+              spark={[3, 2.2, 3.5, 2.8, 4, 3.6, 4.4]} />
+            <div style={{
+              flex: 1, minWidth: 0, background: C.peri, borderRadius: 22, padding: "20px",
+              display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: 168,
+            }}>
+              <div>
+                <div style={{ color: "#fff", fontWeight: 800, fontSize: 17 }}>Jamoa hisoboti</div>
+                <div style={{ color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginTop: 6, lineHeight: 1.5 }}>
+                  Haftalik samaradorlik va vazifalar hisobotini yig'ing
+                </div>
+              </div>
+              <button style={{
+                background: "#fff", color: "#4A44A6", border: "none", borderRadius: 12,
+                padding: "10px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer",
+                display: "flex", alignItems: "center", gap: 6, alignSelf: "flex-start",
+              }}>
+                Hisobot olish <ArrowUpRight size={15} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: 16 }}>
+            <ActivityBars />
+          </div>
+
+          <TasksTable />
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        <DonutCard title="Ish taqsimoti" subtitle="Loyihalar bo'yicha, shu hafta" data={DIST} centerLabel="Jami" centerValue="320 soat" />
+        <ActivityFeed />
+      </div>
+    </>
+  );
+}
+
+/* ---------- View: Jamoa (Team) ---------- */
+const EMPLOYEE_STATUS_LABEL = { invited: "Taklif yuborilgan", active: "Faol", suspended: "To'xtatilgan" };
+const EMPLOYEE_STATUS_DOT = { invited: "#C9A227", active: C.pos, suspended: C.sub };
+const DEPT_COLORS = ["#ABA6EA", "#F2DD97", "#C7D5AD", "#AEC1CC", "#EAC6C0", "#D9C3E8"];
+
+function TeamCard({ m, isAdmin, onSuspend }) {
+  const dot = EMPLOYEE_STATUS_DOT[m.status] || C.sub;
+  return (
+    <div style={{ background: C.card, borderRadius: 20, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <Avatar name={m.full_name} size={42} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ color: C.ink, fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.full_name}</div>
+          <div style={{ color: C.sub, fontSize: 12, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.position || m.email}</div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <span style={{ width: 7, height: 7, borderRadius: 7, background: dot }} />
+          <span style={{ color: C.sub, fontSize: 11.5, fontWeight: 600 }}>{EMPLOYEE_STATUS_LABEL[m.status] || m.status}</span>
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ background: C.soft, color: C.ink, fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 20, border: `1px solid ${C.line}` }}>
+          {m.department?.name || "Bo'lim belgilanmagan"}
+        </span>
+        {isAdmin && m.status !== "suspended" && (
+          <button onClick={() => onSuspend(m.id)} style={{ border: "none", background: "transparent", color: C.neg, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>
+            Chetlashtirish
+          </button>
+        )}
+      </div>
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+          <span style={{ color: C.sub, fontSize: 11 }}>Ish yuki</span>
+          <span style={{ color: C.ink, fontSize: 11, fontWeight: 700 }}>{m.workload_percent}%</span>
+        </div>
+        <div style={{ height: 5, borderRadius: 6, background: C.track, overflow: "hidden" }}>
+          <div style={{ width: `${m.workload_percent}%`, height: "100%", borderRadius: 6, background: C.barFill }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RecentList({ members }) {
+  return (
+    <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 12px" }}>
+      <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 10 }}>So'nggi qo'shilganlar</div>
+      {members.length === 0 && <div style={{ color: C.sub, fontSize: 12.5, padding: "8px 0" }}>Hali xodim yo'q</div>}
+      {members.map((m) => (
+        <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0" }}>
+          <Avatar name={m.full_name} size={32} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.full_name}</div>
+            <div style={{ color: C.sub, fontSize: 11 }}>{m.position || EMPLOYEE_STATUS_LABEL[m.status]}</div>
+          </div>
+          <span style={{ width: 7, height: 7, borderRadius: 7, background: EMPLOYEE_STATUS_DOT[m.status] || C.sub, flexShrink: 0 }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InviteEmployeeModal({ departments, onClose, onInvited }) {
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [position, setPosition] = useState("");
+  const [role, setRole] = useState("employee");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      await inviteEmployee({ email: email.trim(), fullName: fullName.trim(), departmentId, position: position.trim(), role });
+      onInvited();
+    } catch (err) {
+      setError(err.message || "Xodim qo'shilmadi");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const fieldStyle = {
+    width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+    padding: "10px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+  };
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, background: "rgba(20,20,22,0.45)", zIndex: 50,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+    }} onClick={onClose}>
+      <div style={{ width: "100%", maxWidth: 420, background: C.card, borderRadius: 24, padding: "24px 24px" }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <UserPlus size={18} color={C.ink} />
+            <span style={{ color: C.ink, fontWeight: 800, fontSize: 16 }}>Yangi xodim qo'shish</span>
+          </div>
+          <button onClick={onClose} style={{ border: "none", background: "transparent", cursor: "pointer", color: C.sub }}>
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div>
+            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>To'liq ism</div>
+            <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Masalan: Dilnoza Yusupova" style={fieldStyle} />
+          </div>
+          <div>
+            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Email</div>
+            <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ism@aethion.uz" style={fieldStyle} />
+          </div>
+          <div style={{ display: "flex", gap: 12 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Bo'lim</div>
+              <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} style={fieldStyle}>
+                <option value="">Tanlanmagan</option>
+                {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Rol</div>
+              <select value={role} onChange={(e) => setRole(e.target.value)} style={fieldStyle}>
+                <option value="employee">Xodim</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Lavozim</div>
+            <input value={position} onChange={(e) => setPosition(e.target.value)} placeholder="Masalan: Backend dasturchi" style={fieldStyle} />
+          </div>
+
+          {error && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
+              <AlertCircle size={15} /> {error}
+            </div>
+          )}
+
+          <button type="submit" disabled={submitting} style={{
+            marginTop: 4, background: C.ink, color: "#fff", border: "none", borderRadius: 12,
+            padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: submitting ? "default" : "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: submitting ? 0.7 : 1,
+          }}>
+            {submitting && <Loader2 size={15} className="aethion-spin" />}
+            Taklifnoma yuborish
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function TeamView({ profile }) {
+  const [employees, setEmployees] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
+
+  const refresh = () => {
+    setLoading(true);
+    setError("");
+    Promise.all([listEmployees(), listDepartments()])
+      .then(([emp, dep]) => { setEmployees(emp); setDepartments(dep); })
+      .catch((err) => setError(err.message || "Xodimlarni yuklab bo'lmadi"))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(refresh, []);
+
+  const activeCount = employees.filter((e) => e.status === "active").length;
+  const avgLoad = employees.length
+    ? Math.round(employees.reduce((s, e) => s + e.workload_percent, 0) / employees.length)
+    : 0;
+  const recent = [...employees].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 5);
+
+  const deptCounts = {};
+  employees.forEach((e) => {
+    const name = e.department?.name || "Belgilanmagan";
+    deptCounts[name] = (deptCounts[name] || 0) + 1;
+  });
+  const deptDist = Object.entries(deptCounts).map(([name, count], i) => ({
+    name, value: employees.length ? Math.round((count / employees.length) * 100) : 0,
+    color: DEPT_COLORS[i % DEPT_COLORS.length],
+  }));
+
+  const handleSuspend = async (id) => {
+    try {
+      await suspendEmployee(id);
+      refresh();
+    } catch (err) {
+      setError(err.message || "Amal bajarilmadi");
+    }
+  };
+
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Jamoa" subtitle="Xodimlar va rollar" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ display: "flex", gap: 16 }}>
+            <StatCard tint={C.sage} ink={C.sageInk} icon={Users}
+              label="Jami xodimlar" value={String(employees.length)} delta=""
+              spark={[4, 5, 5, 6, 6, 7, Math.max(employees.length, 1)]} />
+            <StatCard tint={C.butter} ink={C.butterInk} icon={CheckCircle2}
+              label="Faol xodimlar" value={String(activeCount)} delta={employees.length ? `${Math.round((activeCount / employees.length) * 100)}%` : "0%"}
+              spark={[3, 4, 3, 5, 4, 5, Math.max(activeCount, 1)]} />
+            <StatCard tint={C.blue} ink={C.blueInk} icon={Target}
+              label="O'rtacha ish yuki" value={`${avgLoad}%`} delta=""
+              spark={[60, 64, 66, 70, 68, 72, avgLoad || 1]} />
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>Barcha xodimlar</div>
+            {isAdmin && <IconButton icon={Plus} label="Xodim qo'shish" onClick={() => setModalOpen(true)} />}
+          </div>
+
+          {error && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5, background: "rgba(197,106,92,0.08)", padding: "10px 14px", borderRadius: 12 }}>
+              <AlertCircle size={15} /> {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sub, fontSize: 13, padding: "20px 0" }}>
+              <Loader2 size={16} className="aethion-spin" /> Yuklanmoqda...
+            </div>
+          ) : employees.length === 0 ? (
+            <div style={{ color: C.sub, fontSize: 13, padding: "20px 0" }}>Hali xodim yo'q.</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              {employees.map((m) => <TeamCard key={m.id} m={m} isAdmin={isAdmin} onSuspend={handleSuspend} />)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        {deptDist.length > 0 && (
+          <DonutCard title="Bo'limlar" subtitle="Xodimlar taqsimoti" data={deptDist} centerLabel="Jami" centerValue={`${employees.length} kishi`} />
+        )}
+        <RecentList members={recent} />
+      </div>
+
+      {modalOpen && (
+        <InviteEmployeeModal
+          departments={departments}
+          onClose={() => setModalOpen(false)}
+          onInvited={() => { setModalOpen(false); refresh(); }}
+        />
+      )}
+    </>
+  );
+}
+
+/* ---------- View: Loyihalar (Projects) ---------- */
+function ProjectCard({ p }) {
+  const s = STATUS_STYLE[p.status] || { dot: C.sub, text: C.sub };
+  return (
+    <div style={{ background: C.card, borderRadius: 22, padding: "20px 20px 18px", display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+        <div>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 16 }}>{p.name}</div>
+          <div style={{ color: C.sub, fontSize: 12.5, marginTop: 3, lineHeight: 1.4 }}>{p.desc}</div>
+        </div>
+        <span style={{ display: "flex", alignItems: "center", gap: 6, background: C.soft, padding: "4px 10px", borderRadius: 20, flexShrink: 0 }}>
+          <span style={{ width: 7, height: 7, borderRadius: 7, background: s.dot }} />
+          <span style={{ color: s.text, fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>{p.status}</span>
+        </span>
+      </div>
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
+          <span style={{ color: C.sub, fontSize: 11.5 }}>Progress</span>
+          <span style={{ color: C.ink, fontSize: 11.5, fontWeight: 700 }}>{p.progress}%</span>
+        </div>
+        <div style={{ height: 6, borderRadius: 6, background: C.track, overflow: "hidden" }}>
+          <div style={{ width: `${p.progress}%`, height: "100%", borderRadius: 6, background: C.barFill }} />
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex" }}>
+          {p.team.map((n, i) => (
+            <div key={i} style={{ marginLeft: i === 0 ? 0 : -10, border: `2px solid ${C.card}`, borderRadius: 40 }}>
+              <Avatar name={n} size={30} />
+            </div>
+          ))}
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{p.budget}</div>
+          <div style={{ color: C.sub, fontSize: 11 }}>{p.deadline}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProjectsRail() {
+  const avg = Math.round(PROJECTS.reduce((s, p) => s + p.progress, 0) / PROJECTS.length);
+  const order = ["AliBrand", "AliCargo", "LingRow", "ZoomSelling"];
+  return (
+    <>
+      <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 16px" }}>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 14 }}>Umumiy holat</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: C.sub, fontSize: 12.5 }}>Jami loyihalar</span>
+            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{PROJECTS.length}</span>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: C.sub, fontSize: 12.5 }}>O'rtacha progress</span>
+            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{avg}%</span>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: C.sub, fontSize: 12.5 }}>Umumiy byudjet</span>
+            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>$16,550</span>
+          </div>
+        </div>
+      </div>
+      <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 12px" }}>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 12 }}>Yaqin muddatlar</div>
+        {order.map((name, i) => {
+          const p = PROJECTS.find(x => x.name === name);
+          return (
+            <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderBottom: i < order.length - 1 ? `1px solid ${C.line}` : "none" }}>
+              <div>
+                <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5 }}>{p.name}</div>
+                <div style={{ color: C.sub, fontSize: 11, marginTop: 1 }}>{p.deadline}</div>
+              </div>
+              <Calendar size={15} color={C.sub} />
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function ProjectsView() {
+  const [filter, setFilter] = useState("Barchasi");
+  const items = filter === "Barchasi" ? PROJECTS : PROJECTS.filter(p => p.status === filter);
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Loyihalar" subtitle="Faol va yakunlangan loyihalar" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <FilterPills value={filter} onChange={setFilter} options={PROJECT_FILTERS} />
+            <IconButton icon={Plus} label="Yangi loyiha" />
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            {items.map((p, i) => <ProjectCard key={i} p={p} />)}
+          </div>
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        <ProjectsRail />
+      </div>
+    </>
+  );
+}
+
+/* ---------- View: Vazifalar (Tasks kanban) ---------- */
+function TasksView() {
+  const columns = ["Jarayonda", "To'siqda", "Tekshiruvda", "Bajarildi"];
+  return (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+      <Topbar title="Vazifalar" subtitle="Barcha vazifalar holati" />
+      <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16, alignItems: "stretch" }}>
+        {columns.map(col => {
+          const items = ALL_TASKS.filter(t => t.status === col);
+          const s = STATUS_STYLE[col];
+          return (
+            <div key={col} style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 4px", flexShrink: 0 }}>
+                <span style={{ width: 8, height: 8, borderRadius: 8, background: s.dot }} />
+                <span style={{ color: C.ink, fontWeight: 700, fontSize: 13.5 }}>{col}</span>
+                <span style={{ color: C.sub, fontSize: 12, marginLeft: "auto" }}>{items.length}</span>
+              </div>
+              <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 10, paddingRight: 4, paddingBottom: 4 }}>
+                {items.map((t, i) => (
+                  <div key={i} style={{ background: C.card, borderRadius: 18, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10, flexShrink: 0 }}>
+                    <span style={{ alignSelf: "flex-start", background: C.soft, color: C.ink, fontSize: 11, fontWeight: 600, padding: "3px 9px", borderRadius: 20, border: `1px solid ${C.line}` }}>{t.project}</span>
+                    <div style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{t.task}</div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <Avatar name={t.name} size={24} />
+                        <span style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name.split(" ")[0]}</span>
+                      </div>
+                      <span style={{ color: C.ink, fontWeight: 700, fontSize: 11.5, flexShrink: 0 }}>{t.amount}</span>
+                    </div>
+                    <div style={{ color: C.sub, fontSize: 10.5 }}>{t.date}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- View: Samaradorlik (Performance) ---------- */
+function PerformanceView() {
+  const top3 = PERFORMANCE.slice(0, 3);
+  const totalCompleted = PERFORMANCE.reduce((s, p) => s + p.completed, 0);
+  const avgOnTime = Math.round(PERFORMANCE.reduce((s, p) => s + p.onTime, 0) / PERFORMANCE.length);
+  const maxCompleted = Math.max(...PERFORMANCE.map(p => p.completed));
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Samaradorlik" subtitle="Jamoa samaradorlik ko'rsatkichlari" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ display: "flex", gap: 16 }}>
+            <StatCard tint={C.sage} ink={C.sageInk} icon={CheckCircle2}
+              label="Bajarilgan vazifalar" value={String(totalCompleted)} delta="+12%"
+              spark={[40, 44, 48, 50, 55, 60, totalCompleted]} />
+            <StatCard tint={C.butter} ink={C.butterInk} icon={Target}
+              label="Muddatida bajarish" value={`${avgOnTime}%`} delta="+3%"
+              spark={[80, 82, 85, 84, 87, 88, avgOnTime]} />
+            <StatCard tint={C.blue} ink={C.blueInk} icon={Clock}
+              label="O'rtacha bajarish vaqti" value="2.4 kun" delta="-8%"
+              spark={[3.2, 3, 2.9, 2.7, 2.6, 2.5, 2.4]} />
+          </div>
+
+          <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px 18px" }}>
+            <div style={{ color: C.ink, fontWeight: 800, fontSize: 17, marginBottom: 16 }}>Xodimlar bo'yicha samaradorlik</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {PERFORMANCE.map((p, i) => (
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <Avatar name={p.name} size={34} />
+                  <div style={{ width: 150, flexShrink: 0 }}>
+                    <div style={{ color: C.ink, fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
+                    <div style={{ color: C.sub, fontSize: 11 }}>{p.onTime}% muddatida</div>
+                  </div>
+                  <div style={{ flex: 1, height: 8, borderRadius: 8, background: C.track, overflow: "hidden" }}>
+                    <div style={{ width: `${(p.completed / maxCompleted) * 100}%`, height: "100%", borderRadius: 8, background: C.barFill }} />
+                  </div>
+                  <span style={{ color: C.ink, fontWeight: 700, fontSize: 13, width: 28, textAlign: "right" }}>{p.completed}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 16px" }}>
+          <div style={{ color: C.sub, fontSize: 13, fontWeight: 500 }}>Haftalik trend</div>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 24, marginTop: 2 }}>+18,4%</div>
+          <div style={{ marginTop: 10 }}><Spark color={C.sageInk} points={[30, 34, 32, 38, 42, 45, 48]} /></div>
+        </div>
+        <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 12px" }}>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 12 }}>Top ijrochilar</div>
+          {top3.map((p, i) => (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0" }}>
+              <div style={{
+                width: 24, height: 24, borderRadius: 24, flexShrink: 0,
+                background: i === 0 ? C.butter : i === 1 ? C.track : "#EAC6C0",
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
+                <Star size={12} color={i === 0 ? C.butterInk : C.ink} fill={i === 0 ? C.butterInk : "none"} />
+              </div>
+              <Avatar name={p.name} size={30} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
+                <div style={{ color: C.sub, fontSize: 11 }}>{p.completed} vazifa</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------- View: Moliya (Finance) ---------- */
+function TransactionRow({ t }) {
+  const positive = t.type === "in";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px" }}>
+      <div style={{
+        width: 38, height: 38, borderRadius: 38, flexShrink: 0,
+        background: positive ? "rgba(110,154,62,0.12)" : "rgba(197,106,92,0.12)",
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}>
+        {positive ? <ArrowUpRight size={16} color={C.pos} /> : <TrendingDown size={16} color={C.neg} />}
+      </div>
+      <div style={{ flex: 1.6, minWidth: 0 }}>
+        <div style={{ color: C.ink, fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</div>
+        <div style={{ color: C.sub, fontSize: 11.5, marginTop: 1 }}>{t.date}</div>
+      </div>
+      <span style={{ flex: 0.7, fontWeight: 600, fontSize: 12, color: t.status === "To'landi" ? C.pos : "#8E6E12" }}>{t.status}</span>
+      <span style={{ flex: 0.6, textAlign: "right", fontWeight: 800, fontSize: 13.5, color: positive ? C.pos : C.neg }}>{t.amount}</span>
+    </div>
+  );
+}
+
+function FinanceView() {
+  const income = TRANSACTIONS.filter(t => t.type === "in").reduce((s, t) => s + parseFloat(t.amount.replace(/[^0-9.]/g, "")), 0);
+  const expense = TRANSACTIONS.filter(t => t.type === "out").reduce((s, t) => s + parseFloat(t.amount.replace(/[^0-9.]/g, "")), 0);
+  const balance = 8200 + income - expense;
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Moliya" subtitle="Balans va tranzaksiyalar" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ display: "flex", gap: 16 }}>
+            <StatCard tint={C.peri} ink="#3F3A85" icon={Wallet}
+              label="Joriy balans" value={`$${balance.toLocaleString()}`} delta="+6%"
+              spark={[7.6, 7.8, 7.7, 7.9, 8.0, 8.1, balance / 1000]} />
+            <StatCard tint={C.sage} ink={C.sageInk} icon={ArrowUpRight}
+              label="Kirim (bu oy)" value={`$${income.toLocaleString()}`} delta="+18%"
+              spark={[1.8, 2.0, 2.1, 2.3, 2.4, 2.5, income / 1000]} />
+            <StatCard tint={C.butter} ink={C.butterInk} icon={TrendingDown}
+              label="Chiqim (bu oy)" value={`$${expense.toLocaleString()}`} delta="-4%"
+              spark={[1.2, 1.1, 1.15, 1.0, 1.05, 1.0, expense / 1000]} />
+          </div>
+
+          <div style={{ background: C.card, borderRadius: 24, padding: "22px 8px 10px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px 16px" }}>
+              <div style={{ color: C.ink, fontWeight: 800, fontSize: 18 }}>So'nggi tranzaksiyalar</div>
+              <button style={{ border: "none", background: "transparent", color: C.sub, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Barchasini ko'rish</button>
+            </div>
+            {TRANSACTIONS.map((t, i) => <TransactionRow key={i} t={t} />)}
+          </div>
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        <div style={{
+          background: C.peri, borderRadius: 22, padding: "20px",
+          display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: 140,
+        }}>
+          <div>
+            <div style={{ color: "#fff", fontWeight: 800, fontSize: 17 }}>Balansni yechib olish</div>
+            <div style={{ color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginTop: 6, lineHeight: 1.5 }}>
+              Bankka o'tkazma 1-2 ish kunida amalga oshiriladi
+            </div>
+          </div>
+          <button style={{
+            background: "#fff", color: "#4A44A6", border: "none", borderRadius: 12,
+            padding: "10px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer",
+            display: "flex", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 14,
+          }}>
+            So'rov yuborish <ArrowUpRight size={15} strokeWidth={2.5} />
+          </button>
+        </div>
+        <DonutCard title="Xarajatlar" subtitle="Loyihalar bo'yicha, shu oy" data={FIN_DIST} centerLabel="Jami" centerValue={`$${expense.toLocaleString()}`} />
+      </div>
+    </>
+  );
+}
+
+/* ---------- View: Xabarlar (Messages) ---------- */
+function MessagesView() {
+  const [selected, setSelected] = useState(0);
+  const conv = CONVERSATIONS[selected];
+  return (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+      <Topbar title="Xabarlar" subtitle="Suhbatlar" />
+      <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
+        <div className="aethion-scroll" style={{ width: 300, flexShrink: 0, minHeight: 0, background: C.card, borderRadius: 24, padding: "14px 10px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", overflowX: "hidden" }}>
+          {CONVERSATIONS.map((c, i) => (
+            <button key={i} onClick={() => setSelected(i)} style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "10px 10px", borderRadius: 14, border: "none", cursor: "pointer", textAlign: "left",
+              background: i === selected ? C.soft : "transparent",
+            }}>
+              <Avatar name={c.name} size={36} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: C.ink, fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                  <span style={{ color: C.sub, fontSize: 10.5, flexShrink: 0 }}>{c.time}</span>
+                </div>
+                <div style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginTop: 1 }}>{c.last}</div>
+              </div>
+              {c.unread > 0 && (
+                <span style={{ background: C.peri, color: "#fff", fontSize: 10.5, fontWeight: 700, minWidth: 18, height: 18, borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{c.unread}</span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, background: C.card, borderRadius: 24, display: "flex", flexDirection: "column" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: `1px solid ${C.line}`, flexShrink: 0 }}>
+            <Avatar name={conv.name} size={38} />
+            <div>
+              <div style={{ color: C.ink, fontWeight: 700, fontSize: 14 }}>{conv.name}</div>
+              <div style={{ color: C.pos, fontSize: 11.5, fontWeight: 600 }}>Onlayn</div>
+            </div>
+          </div>
+          <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, padding: "20px 24px", display: "flex", flexDirection: "column", gap: 12, overflowY: "auto" }}>
+            {chatFor(conv, selected).map((m, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: m.from === "me" ? "flex-end" : "flex-start" }}>
+                <div style={{
+                  maxWidth: "64%", padding: "10px 14px", borderRadius: 16,
+                  background: m.from === "me" ? C.ink : C.soft,
+                  color: m.from === "me" ? "#fff" : C.ink,
+                  fontSize: 13, lineHeight: 1.5,
+                }}>
+                  {m.text}
+                  <div style={{ fontSize: 10, marginTop: 4, opacity: 0.6 }}>{m.time}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", borderTop: `1px solid ${C.line}`, flexShrink: 0 }}>
+            <div style={{ flex: 1, background: C.soft, borderRadius: 14, padding: "11px 16px", color: C.sub, fontSize: 13 }}>Xabar yozing...</div>
+            <button style={{ width: 42, height: 42, borderRadius: 14, background: C.ink, border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
+              <Send size={16} color="#fff" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- View: Sozlamalar (Settings) ---------- */
+function ChangePasswordForm({ onDone }) {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (newPassword.length < 8) {
+      setError("Parol kamida 8 belgidan iborat bo'lishi kerak");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("Parollar mos kelmadi");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await updatePassword(newPassword);
+      onDone();
+    } catch (err) {
+      setError(err.message || "Parol o'zgartirilmadi");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const fieldStyle = {
+    width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+    padding: "10px 14px", fontSize: 13, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+  };
+
+  return (
+    <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 0" }}>
+      <input type="password" required placeholder="Yangi parol" value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)} style={fieldStyle} />
+      <input type="password" required placeholder="Parolni takrorlang" value={confirmPassword}
+        onChange={(e) => setConfirmPassword(e.target.value)} style={fieldStyle} />
+      {error && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12 }}>
+          <AlertCircle size={14} /> {error}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" disabled={submitting} style={{
+          display: "flex", alignItems: "center", gap: 6, border: "none", background: C.ink, color: "#fff",
+          borderRadius: 12, padding: "9px 14px", fontWeight: 600, fontSize: 12.5, cursor: submitting ? "default" : "pointer",
+          opacity: submitting ? 0.7 : 1,
+        }}>
+          {submitting && <Loader2 size={13} className="aethion-spin" />} Saqlash
+        </button>
+        <button type="button" onClick={onDone} style={{
+          border: `1px solid ${C.line}`, background: "transparent", color: C.sub,
+          borderRadius: 12, padding: "9px 14px", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
+        }}>
+          Bekor qilish
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SettingsView({ profile }) {
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
+
+  const joinedDate = profile?.created_at
+    ? new Date(profile.created_at).toLocaleDateString("uz-UZ", { year: "numeric", month: "short" })
+    : "—";
+
+  return (
+    <>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+        <Topbar title="Sozlamalar" subtitle="Profil va tizim sozlamalari" />
+
+        <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
+          <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 20 }}>
+              <Avatar name={profile?.full_name || "?"} size={56} />
+              <div>
+                <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>{profile?.full_name || "..."}</div>
+                <div style={{ color: C.sub, fontSize: 12.5, marginTop: 2 }}>
+                  {(profile?.position || ROLE_LABEL[profile?.role]) ?? "..."} · Aethion Group
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <Field label="To'liq ism" value={profile?.full_name || "—"} icon={Users} />
+              <Field label="Lavozim" value={profile?.position || "—"} icon={Building2} />
+              <Field label="Email" value={profile?.email || "—"} icon={Mail} />
+              <Field label="Telefon" value={profile?.phone || "—"} icon={Phone} />
+            </div>
+          </div>
+
+          <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
+            <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 4 }}>Bildirishnomalar</div>
+            <SettingRow label="Email bildirishnomalar" desc="Yangi vazifa va xabarlar haqida email orqali xabar oling" control={<Toggle defaultOn />} />
+            <SettingRow label="Push bildirishnomalar" desc="Brauzer orqali tezkor bildirishnomalar" control={<Toggle defaultOn />} />
+            <SettingRow label="Haftalik hisobot" desc="Har dushanba ertalab jamoa hisobotini oling" control={<Toggle />} />
+          </div>
+
+          <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
+            <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 4 }}>Xavfsizlik</div>
+            <SettingRow label="Ikki bosqichli autentifikatsiya" desc="Hisobingizni qo'shimcha himoya bilan ta'minlang" control={<Toggle />} />
+            <div style={{ padding: "14px 0" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <div style={{ color: C.ink, fontWeight: 600, fontSize: 13.5 }}>Parol</div>
+                  <div style={{ color: C.sub, fontSize: 12, marginTop: 2 }}>
+                    {passwordChanged ? "Hozirgina yangilandi" : "Xavfsizlik uchun vaqti-vaqti bilan yangilang"}
+                  </div>
+                </div>
+                {!changingPassword && (
+                  <button onClick={() => { setChangingPassword(true); setPasswordChanged(false); }} style={{ display: "flex", alignItems: "center", gap: 6, border: `1px solid ${C.line}`, background: "transparent", borderRadius: 12, padding: "9px 14px", color: C.ink, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}>
+                    <Lock size={14} /> Almashtirish
+                  </button>
+                )}
+              </div>
+              {changingPassword && (
+                <ChangePasswordForm onDone={() => { setChangingPassword(false); setPasswordChanged(true); }} />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+        <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px" }}>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 14 }}>Hisob ma'lumotlari</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span style={{ color: C.sub, fontSize: 12.5 }}>Rol</span>
+              <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{ROLE_LABEL[profile?.role] || "—"}</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span style={{ color: C.sub, fontSize: 12.5 }}>Qo'shilgan sana</span>
+              <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{joinedDate}</span>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ background: "rgba(197,106,92,0.08)", border: "1px solid rgba(197,106,92,0.25)", borderRadius: 24, padding: "20px 20px" }}>
+          <div style={{ color: C.neg, fontWeight: 800, fontSize: 15, marginBottom: 6 }}>Xavfli hudud</div>
+          <div style={{ color: C.neg, fontSize: 12, lineHeight: 1.5, marginBottom: 14 }}>
+            Akkountni o'chirish qaytarib bo'lmaydigan amal. Barcha ma'lumotlar butunlay yo'qoladi.
+          </div>
+          <button style={{ background: "#C56A5C", color: "#fff", border: "none", borderRadius: 12, padding: "10px 16px", fontWeight: 700, fontSize: 12.5, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
+            <Trash2 size={14} /> Akkountni o'chirish
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------- Login ---------- */
+function LoginScreen() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      await signIn(email.trim(), password);
+      // onAuthChange (subscribed in App) picks up the new session — no
+      // further action needed here.
+    } catch (err) {
+      setError("Email yoki parol noto'g'ri");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{
+      fontFamily: FONT, background: C.canvas, height: "100vh", display: "flex",
+      alignItems: "center", justifyContent: "center", padding: 20, boxSizing: "border-box",
+    }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        html, body, #root { margin: 0; height: 100%; }
+        .aethion-spin { animation: aethion-spin 0.8s linear infinite; }
+        @keyframes aethion-spin { to { transform: rotate(360deg); } }
+      `}</style>
+      <div style={{ width: "100%", maxWidth: 360, background: C.card, borderRadius: 24, padding: "32px 28px" }}>
+        <div style={{ height: 40, marginBottom: 24 }}>
+          <img src={logo} alt="Aethion Group" style={{ height: "100%", width: "auto", display: "block", filter: "invert(1)" }} />
+        </div>
+        <div style={{ color: C.ink, fontWeight: 800, fontSize: 20, marginBottom: 4 }}>Xush kelibsiz</div>
+        <div style={{ color: C.sub, fontSize: 13, marginBottom: 24 }}>Davom etish uchun tizimga kiring</div>
+
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div>
+            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Email</div>
+            <input
+              type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+              placeholder="ism@aethion.uz"
+              style={{
+                width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+                padding: "11px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+              }}
+            />
+          </div>
+          <div>
+            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Parol</div>
+            <input
+              type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              style={{
+                width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+                padding: "11px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+              }}
+            />
+          </div>
+
+          {error && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
+              <AlertCircle size={15} /> {error}
+            </div>
+          )}
+
+          <button type="submit" disabled={loading} style={{
+            marginTop: 6, background: C.ink, color: "#fff", border: "none", borderRadius: 12,
+            padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: loading ? "default" : "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: loading ? 0.7 : 1,
+          }}>
+            {loading && <Loader2 size={15} className="aethion-spin" />}
+            Kirish
+          </button>
+        </form>
+        <div style={{ color: C.sub, fontSize: 11.5, marginTop: 18, textAlign: "center", lineHeight: 1.5 }}>
+          Hisobingiz yo'qmi? Admin sizni "Xodim qo'shish" orqali taklif qilishi kerak — taklifnoma emailingizga yuboriladi.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Splash (auth check in flight) ---------- */
+function Splash() {
+  return (
+    <div style={{
+      fontFamily: FONT, background: C.canvas, height: "100vh", display: "flex",
+      alignItems: "center", justifyContent: "center",
+    }}>
+      <style>{`
+        html, body, #root { margin: 0; height: 100%; }
+        .aethion-spin { animation: aethion-spin 0.8s linear infinite; }
+        @keyframes aethion-spin { to { transform: rotate(360deg); } }
+      `}</style>
+      <Loader2 size={26} color={C.sub} className="aethion-spin" />
+    </div>
+  );
+}
+
+/* ---------- App ---------- */
+export default function App() {
+  const [active, setActive] = useState(0);
+  const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
+  const [profile, setProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthChange((nextSession) => {
+      setSession(nextSession);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      setProfile(null);
+      return;
+    }
+    let cancelled = false;
+    setProfileLoading(true);
+    getCurrentProfile()
+      .then((p) => { if (!cancelled) setProfile(p); })
+      .catch(() => { if (!cancelled) setProfile(null); })
+      .finally(() => { if (!cancelled) setProfileLoading(false); });
+    return () => { cancelled = true; };
+  }, [session]);
+
+  if (session === undefined) return <Splash />;
+  if (session === null) return <LoginScreen />;
+
+  return (
+    <div style={{ fontFamily: FONT, background: C.canvas, height: "100vh", padding: 20, boxSizing: "border-box", overflow: "hidden" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+        * { box-sizing: border-box; }
+        .aethion-scroll { scrollbar-width: thin; scrollbar-color: rgba(36,36,41,0.18) transparent; }
+        .aethion-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .aethion-scroll::-webkit-scrollbar-thumb { background: rgba(36,36,41,0.18); border-radius: 10px; }
+        .aethion-scroll::-webkit-scrollbar-track { background: transparent; }
+        .aethion-spin { animation: aethion-spin 0.8s linear infinite; }
+        @keyframes aethion-spin { to { transform: rotate(360deg); } }
+      `}</style>
+
+      <div style={{ display: "flex", gap: 20, width: "100%", maxWidth: 1800, height: "100%", margin: "0 auto", alignItems: "stretch" }}>
+        <Sidebar active={active} setActive={setActive} profile={profile} profileLoading={profileLoading} />
+
+        {active === 0 && <DashboardView />}
+        {active === 1 && <TeamView profile={profile} />}
+        {active === 2 && <ProjectsView />}
+        {active === 3 && <TasksView />}
+        {active === 4 && <PerformanceView />}
+        {active === 5 && <FinanceView />}
+        {active === 6 && <MessagesView />}
+        {active === 7 && <SettingsView profile={profile} />}
+      </div>
+    </div>
+  );
+}
+  );
+}
