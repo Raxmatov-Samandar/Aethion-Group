@@ -80,16 +80,32 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  meta_role text;
+  resolved_role app_role;
 begin
+  meta_role := new.raw_user_meta_data->>'role';
+  if meta_role in ('owner', 'admin', 'employee') then
+    resolved_role := meta_role::app_role;
+  else
+    resolved_role := 'employee';
+  end if;
+
   insert into public.profiles (id, full_name, email, role, status)
   values (
     new.id,
-    coalesce(new.raw_user_meta_data->>'full_name', new.email),
-    new.email,
-    coalesce((new.raw_user_meta_data->>'role')::app_role, 'employee'),
-    case when new.email_confirmed_at is not null then 'active' else 'invited' end
+    coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), new.email, 'Nomsiz foydalanuvchi'),
+    coalesce(new.email, ''),
+    resolved_role,
+    case when new.email_confirmed_at is not null then 'active'::employee_status else 'invited'::employee_status end
   )
   on conflict (id) do nothing;
+
+  return new;
+exception when others then
+  -- Profile provisioning must never be able to block auth user creation —
+  -- log it instead of raising, so signup/invite always succeeds.
+  raise warning 'handle_new_user failed for %: %', new.id, sqlerrm;
   return new;
 end;
 $$;
@@ -112,6 +128,11 @@ begin
   if new.email_confirmed_at is not null and old.email_confirmed_at is null then
     update public.profiles set status = 'active' where id = new.id and status = 'invited';
   end if;
+  return new;
+exception when others then
+  -- Same reasoning as handle_new_user: this side-effect must never be able
+  -- to block a write to auth.users.
+  raise warning 'handle_user_confirmed failed for %: %', new.id, sqlerrm;
   return new;
 end;
 $$;

@@ -1,16 +1,16 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import {
   LayoutDashboard, Users, FolderKanban, ListChecks, TrendingUp,
   Wallet, MessageSquare, Settings, LogOut, Search, Plus,
   ArrowUpRight, MoreHorizontal, Bell, CheckCircle2, Target, Clock,
-  Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Trash2, Calendar,
-  Loader2, AlertCircle, UserPlus, X
+  Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Calendar,
+  Loader2, AlertCircle, UserPlus, X, Pencil, Camera
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
 import { getCurrentProfile } from "./lib/auth";
-import { listEmployees, listDepartments, inviteEmployee } from "./lib/employees";
+import { listEmployees, listDepartments, inviteEmployee, suspendEmployee, updateOwnProfile, uploadAvatar } from "./lib/employees";
 
 /* ---------- Design tokens (Zarss-inspired, adapted for Aethion) ---------- */
 const C = {
@@ -196,7 +196,21 @@ function avColor(name) {
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return AV_COLORS[h % AV_COLORS.length];
 }
-function Avatar({ name, size = 40 }) {
+
+// dd.mm.yy HH:mm — a ~10-person team cares about exact join time, not just month/year.
+function formatDateTime(isoString) {
+  const d = new Date(isoString);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${String(d.getFullYear()).slice(-2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function Avatar({ name, size = 40, src }) {
+  if (src) {
+    return (
+      <img src={src} alt={name} style={{
+        width: size, height: size, borderRadius: size, objectFit: "cover", flexShrink: 0,
+      }} />
+    );
+  }
   const [bg, fg] = avColor(name);
   return (
     <div style={{
@@ -424,15 +438,15 @@ function DonutCard({ title, subtitle, data, centerLabel, centerValue }) {
           </div>
         </div>
 
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 13, paddingLeft: 4 }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 13, paddingLeft: 4 }}>
           {data.map((d, i) => (
             <div key={i}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 5 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                  <span style={{ width: 8, height: 8, borderRadius: 3, background: d.color }} />
-                  <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 600 }}>{d.name}</span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 5, gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 3, background: d.color, flexShrink: 0 }} />
+                  <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.name}</span>
                 </div>
-                <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 700 }}>{d.value}%</span>
+                <span style={{ color: C.ink, fontSize: 12.5, fontWeight: 700, flexShrink: 0 }}>{d.value}%</span>
               </div>
               <div style={{ height: 5, borderRadius: 6, background: C.track, overflow: "hidden" }}>
                 <div style={{ width: `${d.value}%`, height: "100%", borderRadius: 6, background: d.color }} />
@@ -588,7 +602,7 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
       {/* profile */}
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginBottom: 26, opacity: profileLoading ? 0.6 : 1 }}>
         <div style={{ padding: 3, borderRadius: 60, border: "1.5px solid rgba(255,255,255,0.14)" }}>
-          <Avatar name={displayName === "..." ? "?" : displayName} size={62} />
+          <Avatar name={displayName === "..." ? "?" : displayName} size={62} src={profile?.avatar_url} />
         </div>
         <div style={{ color: C.sbText, fontSize: 12, marginTop: 12 }}>Xush kelibsiz,</div>
         <div style={{ color: "#fff", fontWeight: 700, fontSize: 15.5, marginTop: 2 }}>{displayName}</div>
@@ -698,7 +712,7 @@ function TeamCard({ m, isAdmin, onSuspend }) {
   return (
     <div style={{ background: C.card, borderRadius: 20, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <Avatar name={m.full_name} size={42} />
+        <Avatar name={m.full_name} size={42} src={m.avatar_url} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ color: C.ink, fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.full_name}</div>
           <div style={{ color: C.sub, fontSize: 12, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.position || m.email}</div>
@@ -738,7 +752,7 @@ function RecentList({ members }) {
       {members.length === 0 && <div style={{ color: C.sub, fontSize: 12.5, padding: "8px 0" }}>Hali xodim yo'q</div>}
       {members.map((m) => (
         <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0" }}>
-          <Avatar name={m.full_name} size={32} />
+          <Avatar name={m.full_name} size={32} src={m.avatar_url} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.full_name}</div>
             <div style={{ color: C.sub, fontSize: 11 }}>{m.position || EMPLOYEE_STATUS_LABEL[m.status]}</div>
@@ -872,7 +886,7 @@ function TeamView({ profile }) {
 
   const deptCounts = {};
   employees.forEach((e) => {
-    const name = e.department?.name || "Belgilanmagan";
+    const name = e.department?.name || "Unassigned";
     deptCounts[name] = (deptCounts[name] || 0) + 1;
   });
   const deptDist = Object.entries(deptCounts).map(([name, count], i) => ({
@@ -1382,13 +1396,133 @@ function ChangePasswordForm({ onDone }) {
   );
 }
 
-function SettingsView({ profile }) {
+function AvatarUpload({ profile, onUploaded }) {
+  const inputRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file later
+    if (!file) return;
+    setError("");
+    setUploading(true);
+    try {
+      await uploadAvatar(profile.id, file);
+      onUploaded();
+    } catch (err) {
+      setError(err.message || "Rasm yuklanmadi");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div style={{ position: "relative", flexShrink: 0 }}>
+      <Avatar name={profile?.full_name || "?"} size={56} src={profile?.avatar_url} />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={uploading}
+        title="Rasm yuklash"
+        style={{
+          position: "absolute", bottom: -2, right: -2, width: 22, height: 22, borderRadius: 22,
+          background: C.ink, border: `2px solid ${C.card}`, display: "flex", alignItems: "center",
+          justifyContent: "center", cursor: uploading ? "default" : "pointer", padding: 0,
+        }}
+      >
+        {uploading ? <Loader2 size={11} color="#fff" className="aethion-spin" /> : <Camera size={11} color="#fff" />}
+      </button>
+      <input
+        ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif"
+        onChange={handleChange} style={{ display: "none" }}
+      />
+      {error && (
+        <div style={{ position: "absolute", top: "100%", left: 0, marginTop: 6, whiteSpace: "nowrap", color: C.neg, fontSize: 11, zIndex: 1 }}>
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProfileEditForm({ profile, onSaved, onCancel }) {
+  const [fullName, setFullName] = useState(profile?.full_name || "");
+  const [position, setPosition] = useState(profile?.position || "");
+  const [phone, setPhone] = useState(profile?.phone || "");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (!fullName.trim()) {
+      setError("To'liq ism bo'sh bo'lishi mumkin emas");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await updateOwnProfile(profile.id, { fullName: fullName.trim(), position: position.trim(), phone: phone.trim() });
+      onSaved();
+    } catch (err) {
+      setError(err.message || "Saqlanmadi");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const fieldStyle = {
+    width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+    padding: "10px 14px", fontSize: 13, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+  };
+
+  return (
+    <form onSubmit={handleSubmit} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+      <div>
+        <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>To'liq ism</div>
+        <input required value={fullName} onChange={(e) => setFullName(e.target.value)} style={fieldStyle} />
+      </div>
+      <div>
+        <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Lavozim</div>
+        <input value={position} onChange={(e) => setPosition(e.target.value)} placeholder="—" style={fieldStyle} />
+      </div>
+      <Field label="Email" value={profile?.email || "—"} icon={Mail} />
+      <div>
+        <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Telefon</div>
+        <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+998 90 123 45 67" style={fieldStyle} />
+      </div>
+
+      {error && (
+        <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12 }}>
+          <AlertCircle size={14} /> {error}
+        </div>
+      )}
+
+      <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8 }}>
+        <button type="submit" disabled={submitting} style={{
+          display: "flex", alignItems: "center", gap: 6, border: "none", background: C.ink, color: "#fff",
+          borderRadius: 12, padding: "9px 14px", fontWeight: 600, fontSize: 12.5, cursor: submitting ? "default" : "pointer",
+          opacity: submitting ? 0.7 : 1,
+        }}>
+          {submitting && <Loader2 size={13} className="aethion-spin" />} Saqlash
+        </button>
+        <button type="button" onClick={onCancel} style={{
+          border: `1px solid ${C.line}`, background: "transparent", color: C.sub,
+          borderRadius: 12, padding: "9px 14px", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
+        }}>
+          Bekor qilish
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SettingsView({ profile, onProfileUpdated }) {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
 
-  const joinedDate = profile?.created_at
-    ? new Date(profile.created_at).toLocaleDateString("uz-UZ", { year: "numeric", month: "short" })
-    : "—";
+  const joinedDate = profile?.created_at ? formatDateTime(profile.created_at) : "—";
 
   return (
     <>
@@ -1397,21 +1531,39 @@ function SettingsView({ profile }) {
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 20 }}>
-              <Avatar name={profile?.full_name || "?"} size={56} />
-              <div>
-                <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>{profile?.full_name || "..."}</div>
-                <div style={{ color: C.sub, fontSize: 12.5, marginTop: 2 }}>
-                  {(profile?.position || ROLE_LABEL[profile?.role]) ?? "..."} · Aethion Group
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                {profile
+                  ? <AvatarUpload profile={profile} onUploaded={() => onProfileUpdated?.()} />
+                  : <Avatar name="?" size={56} />}
+                <div>
+                  <div style={{ color: C.ink, fontWeight: 800, fontSize: 17 }}>{profile?.full_name || "..."}</div>
+                  <div style={{ color: C.sub, fontSize: 12.5, marginTop: 2 }}>
+                    {(profile?.position || ROLE_LABEL[profile?.role]) ?? "..."} · Aethion Group
+                  </div>
                 </div>
               </div>
+              {!editingProfile && profile && (
+                <button onClick={() => setEditingProfile(true)} style={{ display: "flex", alignItems: "center", gap: 6, border: `1px solid ${C.line}`, background: "transparent", borderRadius: 12, padding: "9px 14px", color: C.ink, fontWeight: 600, fontSize: 12.5, cursor: "pointer", flexShrink: 0 }}>
+                  <Pencil size={14} /> Tahrirlash
+                </button>
+              )}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-              <Field label="To'liq ism" value={profile?.full_name || "—"} icon={Users} />
-              <Field label="Lavozim" value={profile?.position || "—"} icon={Building2} />
-              <Field label="Email" value={profile?.email || "—"} icon={Mail} />
-              <Field label="Telefon" value={profile?.phone || "—"} icon={Phone} />
-            </div>
+
+            {editingProfile ? (
+              <ProfileEditForm
+                profile={profile}
+                onCancel={() => setEditingProfile(false)}
+                onSaved={() => { setEditingProfile(false); onProfileUpdated?.(); }}
+              />
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                <Field label="To'liq ism" value={profile?.full_name || "—"} icon={Users} />
+                <Field label="Lavozim" value={profile?.position || "—"} icon={Building2} />
+                <Field label="Email" value={profile?.email || "—"} icon={Mail} />
+                <Field label="Telefon" value={profile?.phone || "—"} icon={Phone} />
+              </div>
+            )}
           </div>
 
           <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
@@ -1460,16 +1612,6 @@ function SettingsView({ profile }) {
             </div>
           </div>
         </div>
-
-        <div style={{ background: "rgba(197,106,92,0.08)", border: "1px solid rgba(197,106,92,0.25)", borderRadius: 24, padding: "20px 20px" }}>
-          <div style={{ color: C.neg, fontWeight: 800, fontSize: 15, marginBottom: 6 }}>Xavfli hudud</div>
-          <div style={{ color: C.neg, fontSize: 12, lineHeight: 1.5, marginBottom: 14 }}>
-            Akkountni o'chirish qaytarib bo'lmaydigan amal. Barcha ma'lumotlar butunlay yo'qoladi.
-          </div>
-          <button style={{ background: "#C56A5C", color: "#fff", border: "none", borderRadius: 12, padding: "10px 16px", fontWeight: 700, fontSize: 12.5, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
-            <Trash2 size={14} /> Akkountni o'chirish
-          </button>
-        </div>
       </div>
     </>
   );
@@ -1491,6 +1633,7 @@ function LoginScreen() {
       // onAuthChange (subscribed in App) picks up the new session — no
       // further action needed here.
     } catch (err) {
+      console.error("Sign-in failed:", err); // TODO: remove once login is confirmed working
       setError("Email yoki parol noto'g'ri");
     } finally {
       setLoading(false);
@@ -1607,6 +1750,10 @@ export default function App() {
     return () => { cancelled = true; };
   }, [session]);
 
+  const refreshProfile = () => {
+    getCurrentProfile().then(setProfile).catch(() => {});
+  };
+
   if (session === undefined) return <Splash />;
   if (session === null) return <LoginScreen />;
 
@@ -1634,10 +1781,8 @@ export default function App() {
         {active === 4 && <PerformanceView />}
         {active === 5 && <FinanceView />}
         {active === 6 && <MessagesView />}
-        {active === 7 && <SettingsView profile={profile} />}
+        {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} />}
       </div>
     </div>
-  );
-}
   );
 }

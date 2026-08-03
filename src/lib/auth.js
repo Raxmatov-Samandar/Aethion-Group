@@ -21,7 +21,7 @@ export async function getCurrentProfile() {
   if (!user) return null;
   const { data, error } = await supabase
     .from("profiles")
-    .select("id, full_name, email, role, position, phone, status, created_at, department:departments(id, name)")
+    .select("id, full_name, email, role, position, phone, avatar_url, status, created_at, department:departments(id, name)")
     .eq("id", user.id)
     .single();
   if (error) throw error;
