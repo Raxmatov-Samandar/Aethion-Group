@@ -491,27 +491,170 @@ function ActivityFeed() {
 }
 
 /* ---------- Shared: topbar, toggle, field, filter pills ---------- */
-function Topbar({ title, subtitle }) {
+function SearchResultRow({ icon: Icon, title, subtitle, onClick }) {
+  return (
+    <button
+      type="button" onClick={onClick}
+      style={{
+        display: "flex", alignItems: "center", gap: 10, width: "100%", border: "none",
+        background: "transparent", cursor: "pointer", padding: "9px 12px", borderRadius: 10, textAlign: "left",
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = C.soft)}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+    >
+      <div style={{
+        width: 30, height: 30, borderRadius: 9, background: C.soft, flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}>
+        <Icon size={14} color={C.sub} />
+      </div>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ color: C.ink, fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</div>
+        <div style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{subtitle}</div>
+      </div>
+    </button>
+  );
+}
+
+function Topbar({ title, subtitle, setActive }) {
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [employees, setEmployees] = useState([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unread, setUnread] = useState(FEED.length);
+  const searchRef = useRef(null);
+  const notifRef = useRef(null);
+
+  useEffect(() => {
+    listEmployees().then(setEmployees).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) setSearchOpen(false);
+      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+    };
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const matchedEmployees = q
+    ? employees.filter((e) => e.full_name?.toLowerCase().includes(q) || e.position?.toLowerCase().includes(q) || e.email?.toLowerCase().includes(q)).slice(0, 3)
+    : [];
+  const matchedProjects = q ? PROJECTS.filter((p) => p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q)).slice(0, 3) : [];
+  const matchedTasks = q ? ALL_TASKS.filter((t) => t.task.toLowerCase().includes(q) || t.project.toLowerCase().includes(q) || t.name.toLowerCase().includes(q)).slice(0, 3) : [];
+  const hasResults = matchedEmployees.length + matchedProjects.length + matchedTasks.length > 0;
+
+  const goTo = (viewIndex) => {
+    setActive?.(viewIndex);
+    setQuery("");
+    setSearchOpen(false);
+  };
+
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
       <div>
         <div style={{ color: C.ink, fontWeight: 800, fontSize: 22, letterSpacing: "-0.02em" }}>{title}</div>
         <div style={{ color: C.sub, fontSize: 13, marginTop: 2 }}>{subtitle} · 17 Iyul 2026</div>
       </div>
-      <div style={{
-        flex: 1, maxWidth: 380, marginLeft: "auto", display: "flex", alignItems: "center",
-        gap: 10, background: C.card, borderRadius: 14, padding: "11px 16px",
-      }}>
-        <Search size={17} color={C.sub} />
-        <span style={{ color: C.sub, fontSize: 13.5 }}>Jamoa, loyiha yoki vazifa qidirish</span>
+
+      <div ref={searchRef} style={{ position: "relative", flex: 1, maxWidth: 380, marginLeft: "auto" }}>
+        <div style={{
+          display: "flex", alignItems: "center", gap: 10, background: C.card, borderRadius: 14, padding: "11px 16px",
+        }}>
+          <Search size={17} color={C.sub} />
+          <input
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setSearchOpen(true); }}
+            onFocus={() => setSearchOpen(true)}
+            placeholder="Jamoa, loyiha yoki vazifa qidirish"
+            style={{
+              flex: 1, border: "none", outline: "none", background: "transparent",
+              color: C.ink, fontSize: 13.5, fontFamily: FONT, minWidth: 0,
+            }}
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} style={{ border: "none", background: "transparent", cursor: "pointer", color: C.sub, display: "flex" }}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {searchOpen && q && (
+          <div style={{
+            position: "absolute", top: "calc(100% + 8px)", left: 0, right: 0, background: C.card,
+            borderRadius: 16, boxShadow: "0 16px 40px rgba(20,20,25,0.18)", padding: 8, zIndex: 30,
+            maxHeight: 360, overflowY: "auto",
+          }}>
+            {!hasResults && (
+              <div style={{ color: C.sub, fontSize: 12.5, padding: "12px 10px" }}>Hech narsa topilmadi</div>
+            )}
+            {matchedEmployees.length > 0 && (
+              <div style={{ marginBottom: 4 }}>
+                <div style={{ color: C.sub, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", padding: "6px 12px" }}>XODIMLAR</div>
+                {matchedEmployees.map((e) => (
+                  <SearchResultRow key={e.id} icon={Users} title={e.full_name} subtitle={e.position || e.email} onClick={() => goTo(1)} />
+                ))}
+              </div>
+            )}
+            {matchedProjects.length > 0 && (
+              <div style={{ marginBottom: 4 }}>
+                <div style={{ color: C.sub, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", padding: "6px 12px" }}>LOYIHALAR</div>
+                {matchedProjects.map((p) => (
+                  <SearchResultRow key={p.name} icon={FolderKanban} title={p.name} subtitle={p.desc} onClick={() => goTo(2)} />
+                ))}
+              </div>
+            )}
+            {matchedTasks.length > 0 && (
+              <div>
+                <div style={{ color: C.sub, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", padding: "6px 12px" }}>VAZIFALAR</div>
+                {matchedTasks.map((t, i) => (
+                  <SearchResultRow key={i} icon={ListChecks} title={t.task} subtitle={`${t.project} · ${t.name}`} onClick={() => goTo(3)} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
-      <button style={{
-        width: 44, height: 44, borderRadius: 14, background: C.card, border: "none",
-        display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", position: "relative",
-      }}>
-        <Bell size={18} color={C.ink} />
-        <span style={{ position: "absolute", top: 12, right: 13, width: 7, height: 7, borderRadius: 7, background: "#C56A5C" }} />
-      </button>
+
+      <div ref={notifRef} style={{ position: "relative" }}>
+        <button
+          onClick={() => { setNotifOpen((v) => !v); setUnread(0); }}
+          style={{
+            width: 44, height: 44, borderRadius: 14, background: C.card, border: "none",
+            display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", position: "relative",
+          }}
+        >
+          <Bell size={18} color={C.ink} />
+          {unread > 0 && (
+            <span style={{ position: "absolute", top: 12, right: 13, width: 7, height: 7, borderRadius: 7, background: "#C56A5C" }} />
+          )}
+        </button>
+
+        {notifOpen && (
+          <div style={{
+            position: "absolute", top: "calc(100% + 8px)", right: 0, width: 320, background: C.card,
+            borderRadius: 16, boxShadow: "0 16px 40px rgba(20,20,25,0.18)", padding: 10, zIndex: 30,
+            maxHeight: 380, overflowY: "auto",
+          }}>
+            <div style={{ color: C.ink, fontWeight: 800, fontSize: 14, padding: "4px 10px 10px" }}>Bildirishnomalar</div>
+            {FEED.map((f, i) => {
+              const block = f.tag === "To'siq";
+              return (
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px" }}>
+                  <Avatar name={f.name} size={32} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+                    <div style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.act}</div>
+                  </div>
+                  <span style={{ color: block ? C.neg : C.pos, fontWeight: 700, fontSize: 11, whiteSpace: "nowrap", flexShrink: 0 }}>{f.tag}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -652,11 +795,11 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
 }
 
 /* ---------- View: Boshqaruv paneli (Dashboard) ---------- */
-function DashboardView() {
+function DashboardView({ setActive }) {
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Boshqaruv paneli" subtitle="Jamoa faoliyati" />
+        <Topbar title="Boshqaruv paneli" subtitle="Jamoa faoliyati" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -858,7 +1001,7 @@ function InviteEmployeeModal({ departments, onClose, onInvited }) {
   );
 }
 
-function TeamView({ profile }) {
+function TeamView({ profile, setActive }) {
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -906,7 +1049,7 @@ function TeamView({ profile }) {
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Jamoa" subtitle="Xodimlar va rollar" />
+        <Topbar title="Jamoa" subtitle="Xodimlar va rollar" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -1046,13 +1189,13 @@ function ProjectsRail() {
   );
 }
 
-function ProjectsView() {
+function ProjectsView({ setActive }) {
   const [filter, setFilter] = useState("Barchasi");
   const items = filter === "Barchasi" ? PROJECTS : PROJECTS.filter(p => p.status === filter);
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Loyihalar" subtitle="Faol va yakunlangan loyihalar" />
+        <Topbar title="Loyihalar" subtitle="Faol va yakunlangan loyihalar" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -1074,11 +1217,11 @@ function ProjectsView() {
 }
 
 /* ---------- View: Vazifalar (Tasks kanban) ---------- */
-function TasksView() {
+function TasksView({ setActive }) {
   const columns = ["Jarayonda", "To'siqda", "Tekshiruvda", "Bajarildi"];
   return (
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-      <Topbar title="Vazifalar" subtitle="Barcha vazifalar holati" />
+      <Topbar title="Vazifalar" subtitle="Barcha vazifalar holati" setActive={setActive} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16, alignItems: "stretch" }}>
         {columns.map(col => {
           const items = ALL_TASKS.filter(t => t.status === col);
@@ -1115,7 +1258,7 @@ function TasksView() {
 }
 
 /* ---------- View: Samaradorlik (Performance) ---------- */
-function PerformanceView() {
+function PerformanceView({ setActive }) {
   const top3 = PERFORMANCE.slice(0, 3);
   const totalCompleted = PERFORMANCE.reduce((s, p) => s + p.completed, 0);
   const avgOnTime = Math.round(PERFORMANCE.reduce((s, p) => s + p.onTime, 0) / PERFORMANCE.length);
@@ -1123,7 +1266,7 @@ function PerformanceView() {
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Samaradorlik" subtitle="Jamoa samaradorlik ko'rsatkichlari" />
+        <Topbar title="Samaradorlik" subtitle="Jamoa samaradorlik ko'rsatkichlari" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -1211,14 +1354,14 @@ function TransactionRow({ t }) {
   );
 }
 
-function FinanceView() {
+function FinanceView({ setActive }) {
   const income = TRANSACTIONS.filter(t => t.type === "in").reduce((s, t) => s + parseFloat(t.amount.replace(/[^0-9.]/g, "")), 0);
   const expense = TRANSACTIONS.filter(t => t.type === "out").reduce((s, t) => s + parseFloat(t.amount.replace(/[^0-9.]/g, "")), 0);
   const balance = 8200 + income - expense;
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Moliya" subtitle="Balans va tranzaksiyalar" />
+        <Topbar title="Moliya" subtitle="Balans va tranzaksiyalar" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -1269,12 +1412,12 @@ function FinanceView() {
 }
 
 /* ---------- View: Xabarlar (Messages) ---------- */
-function MessagesView() {
+function MessagesView({ setActive }) {
   const [selected, setSelected] = useState(0);
   const conv = CONVERSATIONS[selected];
   return (
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-      <Topbar title="Xabarlar" subtitle="Suhbatlar" />
+      <Topbar title="Xabarlar" subtitle="Suhbatlar" setActive={setActive} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
         <div className="aethion-scroll" style={{ width: 300, flexShrink: 0, minHeight: 0, background: C.card, borderRadius: 24, padding: "14px 10px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", overflowX: "hidden" }}>
           {CONVERSATIONS.map((c, i) => (
@@ -1517,7 +1660,7 @@ function ProfileEditForm({ profile, onSaved, onCancel }) {
   );
 }
 
-function SettingsView({ profile, onProfileUpdated }) {
+function SettingsView({ profile, onProfileUpdated, setActive }) {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
@@ -1527,7 +1670,7 @@ function SettingsView({ profile, onProfileUpdated }) {
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
-        <Topbar title="Sozlamalar" subtitle="Profil va tizim sozlamalari" />
+        <Topbar title="Sozlamalar" subtitle="Profil va tizim sozlamalari" setActive={setActive} />
 
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ background: C.card, borderRadius: 24, padding: "22px 24px" }}>
@@ -1874,61 +2017,73 @@ function LoginScreen() {
 
 /* ---------- Auth confirmed (brief checkmark after a successful sign-in) ---------- */
 function AuthConfirmed() {
-  const [checked, setChecked] = useState(false);
-
-  useEffect(() => {
-    const t = setTimeout(() => setChecked(true), 60);
-    return () => clearTimeout(t);
-  }, []);
-
   return (
     <div style={{
       fontFamily: FONT, height: "100vh", display: "flex", flexDirection: "column",
-      alignItems: "center", justifyContent: "center", gap: 22,
-      background: AUTH_THEME.signin.bg,
+      alignItems: "center", justifyContent: "center", gap: 22, background: "#0B0B0D",
     }}>
       <style>{`
         html, body, #root { margin: 0; height: 100%; }
-        .aethion-check-box {
-          width: 92px; height: 92px; border-radius: 22px; border: 3px solid #fff;
-          display: flex; align-items: center; justify-content: center;
-          background: rgba(255,255,255,0.08); transition: background 0.35s ease, transform 0.35s ease;
-          transform: scale(0.9);
+        #aethion-mark-confirm {
+          fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+          stroke-dasharray: 1000; stroke-dashoffset: 1000;
+          animation: aethion-draw-confirm 1.8s ease forwards;
+          filter: drop-shadow(0 0 10px rgba(255,255,255,0.85));
         }
-        .aethion-check-box.on { background: rgba(255,255,255,0.2); transform: scale(1); }
-        .aethion-check-path { stroke-dasharray: 34; stroke-dashoffset: 34; transition: stroke-dashoffset 0.45s ease 0.1s; }
-        .aethion-check-path.on { stroke-dashoffset: 0; }
-        .aethion-check-label { opacity: 0; transform: translateY(6px); transition: opacity 0.35s ease 0.25s, transform 0.35s ease 0.25s; }
-        .aethion-check-label.on { opacity: 1; transform: translateY(0); }
+        @keyframes aethion-draw-confirm { to { stroke-dashoffset: 0; } }
+        .aethion-mark-confirm-dot { filter: drop-shadow(0 0 10px rgba(255,255,255,0.9)); }
+        .aethion-confirm-label {
+          opacity: 0; transform: translateY(6px); color: #fff; font-weight: 800; font-size: 17px;
+          animation: aethion-confirm-label-in 0.4s ease 1.5s forwards;
+        }
+        @keyframes aethion-confirm-label-in { to { opacity: 1; transform: translateY(0); } }
       `}</style>
-      <div className={`aethion-check-box ${checked ? "on" : ""}`}>
-        <svg width="46" height="46" viewBox="0 0 24 24" fill="none">
-          <path
-            className={`aethion-check-path ${checked ? "on" : ""}`}
-            d="M5 13l4 4L19 7" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
-          />
-        </svg>
-      </div>
-      <div className={`aethion-check-label ${checked ? "on" : ""}`} style={{ color: "#fff", fontWeight: 800, fontSize: 17 }}>
-        Tasdiqlandi
-      </div>
+      <svg viewBox="0 0 304 304" width="140" height="140">
+        <path id="aethion-mark-confirm" d={AETHION_MARK_PATH} pathLength="1000" />
+        <circle r="4" fill="#fff" className="aethion-mark-confirm-dot">
+          <animateMotion dur="1.8s" repeatCount="1" fill="freeze">
+            <mpath href="#aethion-mark-confirm" />
+          </animateMotion>
+        </circle>
+      </svg>
+      <div className="aethion-confirm-label">Tasdiqlandi</div>
     </div>
   );
 }
 
 /* ---------- Splash (auth check in flight) ---------- */
+const AETHION_MARK_PATH = "M 130.500 0.628 C 104.641 4.506, 84.244 11.773, 67 23.252 C 23.952 51.909, 1.029 93.564, 1.006 143.178 C 0.987 183.751, 14.928 217.154, 44.269 246.840 C 67.389 270.231, 92.459 283.642, 127.120 291.161 C 141.127 294.199, 174.065 294.461, 189.500 291.657 C 240.904 282.319, 283.025 246.614, 299.811 198.151 L 303.500 187.500 303.798 152.755 L 304.096 118.010 300.070 105.967 C 284.516 59.446, 248.011 23.001, 201.980 8.037 C 184.028 2.202, 175.359 0.854, 153.500 0.501 C 142.500 0.324, 132.150 0.381, 130.500 0.628 M 139.624 18.580 C 129.795 21.712, 121.129 29.153, 113.360 41.129 C 98.047 64.734, 86.977 108.582, 87.011 145.494 C 87.029 164.822, 86.668 163.954, 98.600 173.371 C 109.621 182.070, 124.160 191.507, 135.479 197.309 C 141.125 200.203, 142.080 201.015, 140.479 201.557 C 139.391 201.925, 135.006 203.534, 130.735 205.131 C 121.420 208.616, 123.323 209.293, 101.500 194.745 C 82.557 182.118, 72.052 173.936, 61.220 163.368 C 56.509 158.772, 52.577 155.122, 52.481 155.256 C 46.181 164.112, 38.243 183.380, 37.342 192.002 C 35.569 208.967, 45.772 216.960, 72.901 219.859 C 76.805 220.276, 80 220.331, 80 219.981 C 80 219.631, 78.869 216.561, 77.486 213.159 C 76.104 209.757, 73.828 202.367, 72.429 196.737 C 71.030 191.106, 69.652 185.701, 69.367 184.725 C 68.974 183.379, 84.439 192.605, 90.765 197.492 C 90.911 197.605, 91.665 200.135, 92.441 203.113 C 93.217 206.092, 94.809 211.086, 95.978 214.211 L 98.104 219.893 103.302 219.355 C 135.944 215.976, 170.895 201.501, 201.003 178.892 C 207.382 174.102, 209.994 172.625, 209.981 173.818 C 209.970 174.743, 209.309 180, 208.512 185.500 C 207.715 191, 207.049 195.823, 207.032 196.218 C 206.988 197.202, 198.099 203.596, 188.801 209.330 C 167.466 222.489, 135.365 233.922, 114.984 235.622 C 105.490 236.413, 105.546 235.863, 113.796 247.334 C 126.588 265.120, 141.368 275.013, 156.312 275.792 C 166.488 276.322, 171.115 275.107, 179.020 269.828 C 193.854 259.922, 207.894 234.898, 215.070 205.573 C 220.475 183.487, 223.139 151.959, 221.552 128.845 L 220.821 118.191 211.660 111.759 C 200.331 103.805, 185.295 94.930, 175.415 90.366 C 171.302 88.465, 168.172 86.531, 168.458 86.068 C 168.745 85.604, 173.715 83.538, 179.503 81.475 L 190.028 77.726 202.264 85.098 C 218.741 95.026, 236.071 108.195, 248.355 120.124 C 259.802 131.240, 259.033 131.188, 263.728 121.161 C 270.513 106.672, 270.919 90.112, 264.716 80.906 C 259.842 73.674, 249.360 69.530, 233.112 68.411 L 223.113 67.722 225.029 71.611 C 227.452 76.528, 233 91.869, 233 93.650 C 233 94.389, 228.346 91.641, 222.658 87.544 C 213.174 80.713, 212.089 79.589, 209.583 74.006 L 206.851 67.918 200.675 68.560 C 171.231 71.622, 136.743 87.083, 108.721 109.783 C 104.992 112.804, 101.749 115.083, 101.514 114.848 C 101.028 114.361, 104.789 90.151, 105.540 88.936 C 106.514 87.360, 126.905 75.066, 136.592 70.215 C 153.969 61.512, 176.690 54.112, 191.308 52.394 C 194.438 52.026, 197 51.512, 197 51.252 C 197 50.993, 195.630 48.209, 193.955 45.068 C 187.797 33.514, 177.520 23.520, 168 19.829 C 160.742 17.015, 146.503 16.389, 139.624 18.580 M 91.235 29.757 C 77.613 37.378, 70.160 42.908, 60.919 52.247 C 42.910 70.449, 35.722 86.710, 38.906 102.048 C 41.014 112.201, 50.990 128.722, 63.242 142.348 L 68.500 148.196 68.612 134.348 C 68.794 111.814, 72.493 89.513, 79.544 68.438 C 84.858 52.553, 94.551 33.778, 101.324 26.250 C 104.423 22.806, 102.410 23.506, 91.235 29.757 M 202.974 29.367 C 205.098 32.190, 208.662 37.896, 210.895 42.046 L 214.954 49.592 227.727 50.786 C 234.752 51.442, 241.625 52.241, 243 52.561 C 245.144 53.060, 244.860 52.546, 241 48.950 C 230.090 38.784, 218.313 31.481, 204.306 26.195 L 199.113 24.235 202.974 29.367 M 21.872 118.250 C 18.453 138.805, 21.902 191.327, 25.434 172.498 C 26.392 167.391, 31.264 156.988, 36.454 148.965 L 40.961 141.997 35.094 133.061 C 31.866 128.146, 27.979 120.947, 26.455 117.062 C 24.931 113.178, 23.585 110, 23.464 110 C 23.343 110, 22.627 113.713, 21.872 118.250 M 282.644 115.082 C 281.795 119.610, 275.858 131.979, 271.864 137.540 L 268.742 141.887 271.727 145.693 C 276.486 151.763, 280.113 157.949, 283.580 165.910 L 286.807 173.319 287.653 166.410 C 289.368 152.412, 287.334 122.484, 284.067 113.653 C 283.406 111.866, 283.211 112.062, 282.644 115.082 M 239.354 144.573 C 241.979 191.015, 227.787 243.643, 206.649 265.860 C 202.967 269.730, 202.781 270.139, 205 269.498 C 225.298 263.634, 250.656 244.430, 262.824 225.707 C 275.158 206.729, 275.846 193.071, 265.560 171.357 C 260.377 160.417, 252.998 149.152, 244.694 139.503 L 238.672 132.506 239.354 144.573 M 61.516 238.662 C 73.246 250.046, 89.384 260.401, 104 265.921 C 111.816 268.874, 111.849 268.733, 105.073 261.338 C 101.716 257.674, 96.412 250.699, 93.287 245.838 L 87.604 237 80.890 237 C 74.772 237, 62.468 235.155, 57.500 233.493 C 56.400 233.125, 58.207 235.451, 61.516 238.662";
+
 function Splash() {
   return (
     <div style={{
-      fontFamily: FONT, background: C.canvas, height: "100vh", display: "flex",
-      alignItems: "center", justifyContent: "center",
+      fontFamily: FONT, background: "#0B0B0D", height: "100vh", display: "flex",
+      alignItems: "center", justifyContent: "center", overflow: "hidden",
     }}>
       <style>{`
         html, body, #root { margin: 0; height: 100%; }
-        .aethion-spin { animation: aethion-spin 0.8s linear infinite; }
-        @keyframes aethion-spin { to { transform: rotate(360deg); } }
+        #aethion-mark {
+          fill: none;
+          stroke: #fff;
+          stroke-width: 3;
+          stroke-linecap: round;
+          stroke-linejoin: round;
+          stroke-dasharray: 1000;
+          stroke-dashoffset: 1000;
+          animation: aethion-draw 2.8s ease forwards;
+          filter: drop-shadow(0 0 10px rgba(255,255,255,0.85));
+        }
+        @keyframes aethion-draw { to { stroke-dashoffset: 0; } }
+        .aethion-mark-dot { filter: drop-shadow(0 0 10px rgba(255,255,255,0.9)); }
       `}</style>
-      <Loader2 size={26} color={C.sub} className="aethion-spin" />
+      <svg viewBox="0 0 304 304" width="220" height="220">
+        <path id="aethion-mark" d={AETHION_MARK_PATH} pathLength="1000" />
+        <circle r="4" fill="#fff" className="aethion-mark-dot">
+          <animateMotion dur="2.8s" repeatCount="1" fill="freeze">
+            <mpath href="#aethion-mark" />
+          </animateMotion>
+        </circle>
+      </svg>
     </div>
   );
 }
@@ -1957,7 +2112,7 @@ export default function App() {
     prevSessionRef.current = session;
     if (prev === null && session) {
       setJustSignedIn(true);
-      const t = setTimeout(() => setJustSignedIn(false), 900);
+      const t = setTimeout(() => setJustSignedIn(false), 2000);
       return () => clearTimeout(t);
     }
   }, [session]);
@@ -2001,14 +2156,14 @@ export default function App() {
       <div style={{ display: "flex", gap: 20, width: "100%", maxWidth: 1800, height: "100%", margin: "0 auto", alignItems: "stretch" }}>
         <Sidebar active={active} setActive={setActive} profile={profile} profileLoading={profileLoading} />
 
-        {active === 0 && <DashboardView />}
-        {active === 1 && <TeamView profile={profile} />}
-        {active === 2 && <ProjectsView />}
-        {active === 3 && <TasksView />}
-        {active === 4 && <PerformanceView />}
-        {active === 5 && <FinanceView />}
-        {active === 6 && <MessagesView />}
-        {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} />}
+        {active === 0 && <DashboardView setActive={setActive} />}
+        {active === 1 && <TeamView profile={profile} setActive={setActive} />}
+        {active === 2 && <ProjectsView setActive={setActive} />}
+        {active === 3 && <TasksView setActive={setActive} />}
+        {active === 4 && <PerformanceView setActive={setActive} />}
+        {active === 5 && <FinanceView setActive={setActive} />}
+        {active === 6 && <MessagesView setActive={setActive} />}
+        {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} setActive={setActive} />}
       </div>
     </div>
   );
