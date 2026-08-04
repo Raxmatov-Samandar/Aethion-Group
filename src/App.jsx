@@ -5,7 +5,7 @@ import {
   Wallet, MessageSquare, Settings, LogOut, Search, Plus,
   ArrowUpRight, MoreHorizontal, Bell, CheckCircle2, Target, Clock,
   Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Calendar,
-  Loader2, AlertCircle, UserPlus, X, Pencil, Camera
+  Loader2, AlertCircle, UserPlus, X, Pencil, Camera, Eye, EyeOff
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
@@ -596,7 +596,7 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
     }}>
       {/* logo */}
       <div style={{ marginBottom: 26, height: 44, flexShrink: 0, display: "flex", alignItems: "center", padding: "0 8px" }}>
-        <img src={logo} alt="Aethion Group" style={{ width: "auto", height: "100%", display: "block" }} />
+        <img src={logo} alt="Aethion Group" style={{ width: "auto", height: "100%", display: "block", filter: "invert(1)" }} />
       </div>
 
       {/* profile */}
@@ -1618,11 +1618,62 @@ function SettingsView({ profile, onProfileUpdated }) {
 }
 
 /* ---------- Login ---------- */
+const AUTH_THEME = {
+  signin: {
+    bg: "linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)",
+    panelBg: "rgba(76,29,149,0.6)",
+    accent: "#7C3AED",
+  },
+  signup: {
+    bg: "linear-gradient(135deg, #FB923C 0%, #EA580C 100%)",
+    panelBg: "rgba(154,52,18,0.6)",
+    accent: "#EA580C",
+  },
+};
+
+function AuthField({ label, type = "text", value, onChange, placeholder, toggle }) {
+  return (
+    <div>
+      <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>{label}</div>
+      <div style={{ position: "relative" }}>
+        <input
+          type={type} required value={value} onChange={onChange} placeholder={placeholder}
+          style={{
+            width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+            padding: toggle ? "11px 40px 11px 14px" : "11px 14px", fontSize: 13.5, color: C.ink,
+            fontFamily: FONT, boxSizing: "border-box",
+          }}
+        />
+        {toggle}
+      </div>
+    </div>
+  );
+}
+
 function LoginScreen() {
+  const [mode, setMode] = useState("signin"); // "signin" | "signup"
+  const theme = AUTH_THEME[mode];
+
+  // Sign in
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Sign up (UI only — accounts are admin-provisioned, see invite-employee)
+  const [suName, setSuName] = useState("");
+  const [suEmail, setSuEmail] = useState("");
+  const [suPassword, setSuPassword] = useState("");
+  const [suConfirm, setSuConfirm] = useState("");
+  const [suShowPassword, setSuShowPassword] = useState(false);
+  const [suNotice, setSuNotice] = useState("");
+
+  const switchMode = (next) => {
+    setMode(next);
+    setError("");
+    setSuNotice("");
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1640,66 +1691,226 @@ function LoginScreen() {
     }
   };
 
+  const handleSignupSubmit = (e) => {
+    e.preventDefault();
+    if (suPassword !== suConfirm) {
+      setSuNotice("error:Parollar mos kelmadi");
+      return;
+    }
+    setSuNotice("info:Ro'yxatdan o'tish yopiq — Aethion Group xodimlari faqat admin taklifi orqali qo'shiladi. Iltimos, administratorga murojaat qiling.");
+  };
+
+  const noticeIsError = suNotice.startsWith("error:");
+  const noticeText = suNotice.slice(suNotice.indexOf(":") + 1);
+
   return (
     <div style={{
-      fontFamily: FONT, background: C.canvas, height: "100vh", display: "flex",
+      fontFamily: FONT, height: "100vh", display: "flex",
       alignItems: "center", justifyContent: "center", padding: 20, boxSizing: "border-box",
+      background: theme.bg, transition: "background 0.7s ease",
     }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
         html, body, #root { margin: 0; height: 100%; }
         .aethion-spin { animation: aethion-spin 0.8s linear infinite; }
         @keyframes aethion-spin { to { transform: rotate(360deg); } }
+        .aethion-auth-stage { position: relative; width: 100%; max-width: 760px; height: 640px; max-height: 92vh; }
+        .aethion-auth-card, .aethion-auth-panel {
+          position: absolute; top: 0; bottom: 0; width: 50%;
+          transition: left 0.6s cubic-bezier(0.65, 0, 0.35, 1);
+          box-sizing: border-box;
+        }
+        @media (max-width: 640px) {
+          .aethion-auth-stage { height: auto; }
+          .aethion-auth-panel { display: none !important; }
+          .aethion-auth-card { position: relative !important; left: 0 !important; width: 100% !important; }
+        }
       `}</style>
-      <div style={{ width: "100%", maxWidth: 360, background: C.card, borderRadius: 24, padding: "32px 28px" }}>
-        <div style={{ height: 40, marginBottom: 24 }}>
-          <img src={logo} alt="Aethion Group" style={{ height: "100%", width: "auto", display: "block", filter: "invert(1)" }} />
-        </div>
-        <div style={{ color: C.ink, fontWeight: 800, fontSize: 20, marginBottom: 4 }}>Xush kelibsiz</div>
-        <div style={{ color: C.sub, fontSize: 13, marginBottom: 24 }}>Davom etish uchun tizimga kiring</div>
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div>
-            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Email</div>
-            <input
-              type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-              placeholder="ism@aethion.uz"
-              style={{
-                width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
-                padding: "11px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
-              }}
-            />
+      <div className="aethion-auth-stage">
+        {/* colored CTA panel */}
+        <div
+          className="aethion-auth-panel"
+          style={{
+            left: mode === "signin" ? "50%" : "0%",
+            zIndex: 1, borderRadius: 24, background: theme.panelBg,
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            gap: 18, padding: 32, backdropFilter: "blur(2px)",
+          }}
+        >
+          <div style={{ color: "#fff", fontWeight: 800, fontSize: 17, textAlign: "center" }}>
+            {mode === "signin" ? "Hisobingiz yo'qmi?" : "Hisobingiz bormi?"}
           </div>
-          <div>
-            <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 }}>Parol</div>
-            <input
-              type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              style={{
-                width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
-                padding: "11px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
-              }}
-            />
-          </div>
-
-          {error && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
-              <AlertCircle size={15} /> {error}
-            </div>
-          )}
-
-          <button type="submit" disabled={loading} style={{
-            marginTop: 6, background: C.ink, color: "#fff", border: "none", borderRadius: 12,
-            padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: loading ? "default" : "pointer",
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: loading ? 0.7 : 1,
-          }}>
-            {loading && <Loader2 size={15} className="aethion-spin" />}
-            Kirish
+          <button
+            type="button" onClick={() => switchMode(mode === "signin" ? "signup" : "signin")}
+            style={{
+              background: "#fff", color: theme.accent, border: "none", borderRadius: 12,
+              padding: "11px 24px", fontWeight: 700, fontSize: 13.5, cursor: "pointer",
+            }}
+          >
+            {mode === "signin" ? "Ro'yxatdan o'tish" : "Kirish"}
           </button>
-        </form>
-        <div style={{ color: C.sub, fontSize: 11.5, marginTop: 18, textAlign: "center", lineHeight: 1.5 }}>
-          Hisobingiz yo'qmi? Admin sizni "Xodim qo'shish" orqali taklif qilishi kerak — taklifnoma emailingizga yuboriladi.
         </div>
+
+        {/* white form card */}
+        <div
+          className="aethion-auth-card"
+          style={{
+            left: mode === "signin" ? "0%" : "50%",
+            zIndex: 2, background: C.card, borderRadius: 24, padding: "32px 28px",
+            boxShadow: "0 20px 50px rgba(20,20,25,0.25)", overflowY: "auto",
+          }}
+        >
+          <div style={{ height: 40, marginBottom: 24 }}>
+            <img src={logo} alt="Aethion Group" style={{ height: "100%", width: "auto", display: "block" }} />
+          </div>
+
+          {mode === "signin" ? (
+            <>
+              <div style={{ color: C.ink, fontWeight: 800, fontSize: 20, marginBottom: 4 }}>Xush kelibsiz</div>
+              <div style={{ color: C.sub, fontSize: 13, marginBottom: 24 }}>Davom etish uchun tizimga kiring</div>
+
+              <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <AuthField
+                  label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ism@aethion.uz"
+                />
+                <AuthField
+                  label="Parol" type={showPassword ? "text" : "password"} value={password}
+                  onChange={(e) => setPassword(e.target.value)} placeholder="••••••••"
+                  toggle={
+                    <button
+                      type="button" onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                      style={{
+                        position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
+                        border: "none", background: "transparent", cursor: "pointer", color: C.sub,
+                        padding: 4, display: "flex", alignItems: "center",
+                      }}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  }
+                />
+
+                {error && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
+                    <AlertCircle size={15} /> {error}
+                  </div>
+                )}
+
+                <button type="submit" disabled={loading} style={{
+                  marginTop: 6, background: C.ink, color: "#fff", border: "none", borderRadius: 12,
+                  padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: loading ? "default" : "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: loading ? 0.7 : 1,
+                }}>
+                  {loading && <Loader2 size={15} className="aethion-spin" />}
+                  Kirish
+                </button>
+              </form>
+              <div style={{ color: C.sub, fontSize: 11.5, marginTop: 18, textAlign: "center", lineHeight: 1.5 }}>
+                Hisobingiz yo'qmi? Admin sizni "Xodim qo'shish" orqali taklif qilishi kerak — taklifnoma emailingizga yuboriladi.
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ color: C.ink, fontWeight: 800, fontSize: 20, marginBottom: 4 }}>Ro'yxatdan o'tish</div>
+              <div style={{ color: C.sub, fontSize: 13, marginBottom: 24 }}>Aethion Group jamoasiga qo'shiling</div>
+
+              <form onSubmit={handleSignupSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <AuthField label="To'liq ism" value={suName} onChange={(e) => setSuName(e.target.value)} placeholder="Ism Familiya" />
+                <AuthField label="Email" type="email" value={suEmail} onChange={(e) => setSuEmail(e.target.value)} placeholder="ism@aethion.uz" />
+                <AuthField
+                  label="Parol" type={suShowPassword ? "text" : "password"} value={suPassword}
+                  onChange={(e) => setSuPassword(e.target.value)} placeholder="••••••••"
+                  toggle={
+                    <button
+                      type="button" onClick={() => setSuShowPassword((v) => !v)}
+                      aria-label={suShowPassword ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                      style={{
+                        position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
+                        border: "none", background: "transparent", cursor: "pointer", color: C.sub,
+                        padding: 4, display: "flex", alignItems: "center",
+                      }}
+                    >
+                      {suShowPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  }
+                />
+                <AuthField
+                  label="Parolni tasdiqlang" type={suShowPassword ? "text" : "password"} value={suConfirm}
+                  onChange={(e) => setSuConfirm(e.target.value)} placeholder="••••••••"
+                />
+
+                {suNotice && (
+                  <div style={{
+                    display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, lineHeight: 1.5,
+                    color: noticeIsError ? C.neg : C.blueInk,
+                  }}>
+                    <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} /> {noticeText}
+                  </div>
+                )}
+
+                <button type="submit" style={{
+                  marginTop: 6, background: theme.accent, color: "#fff", border: "none", borderRadius: 12,
+                  padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: "pointer",
+                }}>
+                  Ro'yxatdan o'tish
+                </button>
+              </form>
+              <div style={{ color: C.sub, fontSize: 11.5, marginTop: 18, textAlign: "center", lineHeight: 1.5 }}>
+                Hisobingiz bormi?{" "}
+                <button type="button" onClick={() => switchMode("signin")} style={{
+                  border: "none", background: "transparent", color: theme.accent, fontWeight: 700, cursor: "pointer", fontSize: 11.5,
+                }}>Kirish</button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Auth confirmed (brief checkmark after a successful sign-in) ---------- */
+function AuthConfirmed() {
+  const [checked, setChecked] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setChecked(true), 60);
+    return () => clearTimeout(t);
+  }, []);
+
+  return (
+    <div style={{
+      fontFamily: FONT, height: "100vh", display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", gap: 22,
+      background: AUTH_THEME.signin.bg,
+    }}>
+      <style>{`
+        html, body, #root { margin: 0; height: 100%; }
+        .aethion-check-box {
+          width: 92px; height: 92px; border-radius: 22px; border: 3px solid #fff;
+          display: flex; align-items: center; justify-content: center;
+          background: rgba(255,255,255,0.08); transition: background 0.35s ease, transform 0.35s ease;
+          transform: scale(0.9);
+        }
+        .aethion-check-box.on { background: rgba(255,255,255,0.2); transform: scale(1); }
+        .aethion-check-path { stroke-dasharray: 34; stroke-dashoffset: 34; transition: stroke-dashoffset 0.45s ease 0.1s; }
+        .aethion-check-path.on { stroke-dashoffset: 0; }
+        .aethion-check-label { opacity: 0; transform: translateY(6px); transition: opacity 0.35s ease 0.25s, transform 0.35s ease 0.25s; }
+        .aethion-check-label.on { opacity: 1; transform: translateY(0); }
+      `}</style>
+      <div className={`aethion-check-box ${checked ? "on" : ""}`}>
+        <svg width="46" height="46" viewBox="0 0 24 24" fill="none">
+          <path
+            className={`aethion-check-path ${checked ? "on" : ""}`}
+            d="M5 13l4 4L19 7" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+      <div className={`aethion-check-label ${checked ? "on" : ""}`} style={{ color: "#fff", fontWeight: 800, fontSize: 17 }}>
+        Tasdiqlandi
       </div>
     </div>
   );
@@ -1728,6 +1939,8 @@ export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [justSignedIn, setJustSignedIn] = useState(false);
+  const prevSessionRef = useRef(undefined);
 
   useEffect(() => {
     const unsubscribe = onAuthChange((nextSession) => {
@@ -1735,6 +1948,19 @@ export default function App() {
     });
     return unsubscribe;
   }, []);
+
+  // Only the transition from "signed out" to "signed in" — i.e. an actual
+  // login submission — earns the confirmation animation. A page refresh
+  // that restores an existing session (undefined -> session) should not.
+  useEffect(() => {
+    const prev = prevSessionRef.current;
+    prevSessionRef.current = session;
+    if (prev === null && session) {
+      setJustSignedIn(true);
+      const t = setTimeout(() => setJustSignedIn(false), 900);
+      return () => clearTimeout(t);
+    }
+  }, [session]);
 
   useEffect(() => {
     if (!session) {
@@ -1756,6 +1982,7 @@ export default function App() {
 
   if (session === undefined) return <Splash />;
   if (session === null) return <LoginScreen />;
+  if (justSignedIn) return <AuthConfirmed />;
 
   return (
     <div style={{ fontFamily: FONT, background: C.canvas, height: "100vh", padding: 20, boxSizing: "border-box", overflow: "hidden" }}>

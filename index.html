@@ -3,7 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" id="aethion-favicon" type="image/png" href="/favicon-light.png" />
     <title>Aethion Group</title>
+    <script>
+      (function () {
+        var link = document.getElementById("aethion-favicon");
+        var media = window.matchMedia("(prefers-color-scheme: dark)");
+        function applyFavicon(isDark) {
+          link.href = isDark ? "/favicon-dark.png" : "/favicon-light.png";
+        }
+        applyFavicon(media.matches);
+        media.addEventListener("change", (e) => applyFavicon(e.matches));
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
