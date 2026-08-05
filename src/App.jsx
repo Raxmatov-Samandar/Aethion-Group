@@ -129,6 +129,58 @@ const PROJECTS = [
   { name: "ZoomSelling", desc: "Reels va kontent marketing avtomatlashtirish",      progress: 34, deadline: "15 Sentabr 2026", budget: "$2,450", status: "Rejalashtirilgan",team: ["Kamola Saidova", "Malika Nazarova"] },
 ];
 
+function csvCell(value) {
+  const s = String(value ?? "");
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function buildTeamReportCSV() {
+  const lines = [];
+  lines.push(`Jamoa hisoboti — ${new Date().toLocaleDateString("uz-UZ")}`);
+  lines.push("");
+
+  lines.push("LOYIHALAR");
+  lines.push(["Nomi", "Tavsif", "Progress", "Muddat", "Byudjet", "Holat"].map(csvCell).join(","));
+  PROJECTS.forEach((p) => {
+    lines.push([p.name, p.desc, `${p.progress}%`, p.deadline, p.budget, p.status].map(csvCell).join(","));
+  });
+  lines.push("");
+
+  lines.push("ISH TAQSIMOTI (soat ulushi)");
+  lines.push(["Loyiha", "Ulush (%)"].map(csvCell).join(","));
+  DIST.forEach((d) => lines.push([d.name, d.value].map(csvCell).join(",")));
+  lines.push("");
+
+  lines.push("VAZIFALAR");
+  lines.push(["Xodim", "Loyiha", "Vazifa", "Vaqt", "Holat", "Sana"].map(csvCell).join(","));
+  ALL_TASKS.forEach((t) => {
+    lines.push([t.name, t.project, t.task, t.amount, t.status, t.date].map(csvCell).join(","));
+  });
+  lines.push("");
+
+  lines.push("JAMOA A'ZOLARI");
+  lines.push(["Ism", "Lavozim", "Bo'lim", "Holat", "Yuklama (%)", "Vazifalar soni"].map(csvCell).join(","));
+  TEAM.forEach((m) => {
+    lines.push([m.name, m.role, m.dept, m.status, m.workload, m.tasks].map(csvCell).join(","));
+  });
+
+  return lines.join("\n");
+}
+
+function downloadReportCSV() {
+  const csv = "﻿" + buildTeamReportCSV();
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const dateSlug = new Date().toISOString().slice(0, 10);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Aethion_jamoa_hisoboti_${dateSlug}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 const PROJECT_FILTERS = ["Barchasi", "Jarayonda", "Tekshiruvda", "Rejalashtirilgan"];
 
 const PERFORMANCE = [
@@ -795,7 +847,48 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
 }
 
 /* ---------- View: Boshqaruv paneli (Dashboard) ---------- */
+function ReportBadgeIcon({ loading }) {
+  return (
+    <div style={{ width: 32, height: 32, position: "relative", flexShrink: 0 }}>
+      <style>{`
+        .aethion-report-orbit { animation: aethion-report-spin 1s linear infinite; }
+        @keyframes aethion-report-spin { to { transform: rotate(360deg); } }
+      `}</style>
+      <div style={{
+        position: "absolute", inset: 0, borderRadius: "50%", background: "#000",
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}>
+        {loading
+          ? <div style={{ width: 10, height: 10, borderRadius: 3, background: "#fff" }} />
+          : <ArrowUpRight size={15} color="#fff" strokeWidth={2.5} />}
+      </div>
+      {loading && (
+        <>
+          <div style={{ position: "absolute", inset: -4, borderRadius: "50%", border: "1.5px solid rgba(255,255,255,0.4)" }} />
+          <div className="aethion-report-orbit" style={{ position: "absolute", inset: -4 }}>
+            <div style={{
+              position: "absolute", top: -1.5, left: "50%", transform: "translateX(-50%)",
+              width: 5, height: 5, borderRadius: "50%", background: "#fff", boxShadow: "0 0 6px #fff",
+            }} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function DashboardView({ setActive }) {
+  const [reportLoading, setReportLoading] = useState(false);
+
+  useEffect(() => {
+    if (!reportLoading) return;
+    const t = setTimeout(() => {
+      downloadReportCSV();
+      setReportLoading(false);
+    }, 2200);
+    return () => clearTimeout(t);
+  }, [reportLoading]);
+
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
@@ -819,13 +912,27 @@ function DashboardView({ setActive }) {
                   Haftalik samaradorlik va vazifalar hisobotini yig'ing
                 </div>
               </div>
-              <button style={{
-                background: "#fff", color: "#4A44A6", border: "none", borderRadius: 12,
-                padding: "10px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer",
-                display: "flex", alignItems: "center", gap: 6, alignSelf: "flex-start",
-              }}>
-                Hisobot olish <ArrowUpRight size={15} strokeWidth={2.5} />
-              </button>
+              <div style={{ width: 176, display: "flex", justifyContent: "center" }}>
+                <button
+                  onClick={() => setReportLoading(true)} disabled={reportLoading}
+                  style={{
+                    background: "#fff", border: "none", borderRadius: 999, height: 40,
+                    padding: 4, overflow: "hidden",
+                    display: "flex", alignItems: "center", gap: 10,
+                    width: reportLoading ? 40 : 176,
+                    cursor: reportLoading ? "default" : "pointer",
+                    transition: "width 0.42s cubic-bezier(0.65,0,0.35,1)",
+                  }}
+                >
+                  <ReportBadgeIcon loading={reportLoading} />
+                  <span style={{
+                    color: "#4A44A6", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap",
+                    opacity: reportLoading ? 0 : 1, transition: "opacity 0.15s ease",
+                  }}>
+                    Hisobot olish
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
