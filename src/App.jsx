@@ -2034,7 +2034,7 @@ function AuthConfirmed() {
         .aethion-mark-confirm-dot { filter: drop-shadow(0 0 10px rgba(255,255,255,0.9)); }
         .aethion-confirm-label {
           opacity: 0; transform: translateY(6px); color: #fff; font-weight: 800; font-size: 17px;
-          animation: aethion-confirm-label-in 0.4s ease 1.5s forwards;
+          animation: aethion-confirm-label-in 0.4s ease 1.3s forwards;
         }
         @keyframes aethion-confirm-label-in { to { opacity: 1; transform: translateY(0); } }
       `}</style>
@@ -2046,7 +2046,7 @@ function AuthConfirmed() {
           </animateMotion>
         </circle>
       </svg>
-      <div className="aethion-confirm-label">Tasdiqlandi</div>
+      <div className="aethion-confirm-label">Aethionga xush kelibsiz</div>
     </div>
   );
 }
@@ -2112,7 +2112,7 @@ export default function App() {
     prevSessionRef.current = session;
     if (prev === null && session) {
       setJustSignedIn(true);
-      const t = setTimeout(() => setJustSignedIn(false), 2000);
+      const t = setTimeout(() => setJustSignedIn(false), 3600);
       return () => clearTimeout(t);
     }
   }, [session]);
