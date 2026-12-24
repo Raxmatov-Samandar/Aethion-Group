@@ -39,27 +39,3 @@ export async function markMessagesRead(peerId) {
   const { error } = await supabase.rpc("mark_messages_read", { p_from: peerId });
   if (error) throw error;
 }
-
-// Calls onChange for every new or newly read message of the signed-in user, and
-// each time the connection comes (back) up, since events may have been missed.
-// Returns an unsubscribe function.
-export function subscribeToMessages(onChange, onLive) {
-  let channel;
-  let cancelled = false;
-  // Without the user's token the channel joins as anon and RLS sends it nothing.
-  supabase.realtime.setAuth().catch(() => {}).then(() => {
-    if (cancelled) return;
-    channel = supabase
-      .channel("messages")
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, onChange)
-      .subscribe((status) => {
-        if (cancelled) return;
-        onLive(status === "SUBSCRIBED");
-        if (status === "SUBSCRIBED") onChange();
-      });
-  });
-  return () => {
-    cancelled = true;
-    if (channel) supabase.removeChannel(channel);
-  };
-}

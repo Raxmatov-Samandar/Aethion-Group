@@ -6,14 +6,16 @@ import {
   ArrowUpRight, MoreHorizontal, Bell, CheckCircle2, Target, Clock,
   Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Calendar,
   Loader2, AlertCircle, UserPlus, X, Pencil, Camera, Eye, EyeOff,
-  FolderPlus, Github
+  FolderPlus, Github, Inbox
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
 import { getCurrentProfile } from "./lib/auth";
 import { listEmployees, listDepartments, inviteEmployee, suspendEmployee, updateOwnProfile, uploadAvatar } from "./lib/employees";
 import { listProjects, saveProject, deleteProject, loadGithubInfo, parseRepo } from "./lib/projects";
-import { THREAD_PAGE, listConversations, loadThread, sendMessage, markMessagesRead, subscribeToMessages } from "./lib/messages";
+import { THREAD_PAGE, listConversations, loadThread, sendMessage, markMessagesRead } from "./lib/messages";
+import { ORDERS_LIMIT, listOrders, updateOrder, deleteOrder } from "./lib/orders";
+import { subscribeToTable } from "./lib/realtime";
 
 /* ---------- Design tokens (Zarss-inspired, adapted for Aethion) ---------- */
 const C = {
@@ -42,15 +44,18 @@ const C = {
 const FONT = "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 
 /* ---------- Realistic Aethion data ---------- */
+// `view` is the page number used by setActive() and App; the order here is the
+// order in the menu.
 const NAV = [
-  { icon: LayoutDashboard, label: "Boshqaruv paneli", subtitle: "Jamoa faoliyati" },
-  { icon: Users,           label: "Jamoa",            subtitle: "Xodimlar va rollar" },
-  { icon: FolderKanban,    label: "Loyihalar",         subtitle: "Faol va yakunlangan loyihalar" },
-  { icon: ListChecks,      label: "Vazifalar",         subtitle: "Barcha vazifalar holati" },
-  { icon: TrendingUp,      label: "Samaradorlik",      subtitle: "Jamoa samaradorlik ko'rsatkichlari" },
-  { icon: Wallet,          label: "Moliya",            subtitle: "Balans va tranzaksiyalar" },
-  { icon: MessageSquare,   label: "Xabarlar", badge: true, subtitle: "Suhbatlar" },
-  { icon: Settings,        label: "Sozlamalar",        subtitle: "Profil va tizim sozlamalari" },
+  { view: 0, icon: LayoutDashboard, label: "Boshqaruv paneli", subtitle: "Jamoa faoliyati" },
+  { view: 1, icon: Users,           label: "Jamoa",            subtitle: "Xodimlar va rollar" },
+  { view: 8, icon: Inbox,           label: "Buyurtmalar", badge: "orders", adminOnly: true, subtitle: "Saytdan kelgan arizalar" },
+  { view: 2, icon: FolderKanban,    label: "Loyihalar",        subtitle: "Faol va yakunlangan loyihalar" },
+  { view: 3, icon: ListChecks,      label: "Vazifalar",        subtitle: "Barcha vazifalar holati" },
+  { view: 4, icon: TrendingUp,      label: "Samaradorlik",     subtitle: "Jamoa samaradorlik ko'rsatkichlari" },
+  { view: 5, icon: Wallet,          label: "Moliya",           subtitle: "Balans va tranzaksiyalar" },
+  { view: 6, icon: MessageSquare,   label: "Xabarlar", badge: "messages", subtitle: "Suhbatlar" },
+  { view: 7, icon: Settings,        label: "Sozlamalar",       subtitle: "Profil va tizim sozlamalari" },
 ];
 
 const WEEK = [
@@ -187,18 +192,41 @@ function ProjectsProvider({ children }) {
   return <ProjectsContext.Provider value={{ projects, loading, error, reload }}>{children}</ProjectsContext.Provider>;
 }
 
+// `version` goes up whenever rows of `table` may have changed; reload on it.
+function useLiveTable(table, enabled = true) {
+  const [version, setVersion] = useState(0);
+  const [live, setLive] = useState(true);
+  const refresh = () => setVersion((v) => v + 1);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const unsubscribe = subscribeToTable(table, refresh, setLive);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [table, enabled]);
+
+  // While the live connection is down, ask instead.
+  useEffect(() => {
+    if (!enabled || live) return;
+    const t = setInterval(refresh, 15_000);
+    return () => clearInterval(t);
+  }, [enabled, live]);
+
+  return { version, live, refresh };
+}
+
 // Lives above the pages so the unread count in the menu stays live everywhere.
-// `version` goes up whenever something may have changed; the conversation list
-// and the open thread reload on it.
+// The conversation list and the open thread reload on `version`.
 const MessagesContext = createContext(null);
 
 function MessagesProvider({ userId, children }) {
+  const { version, live, refresh } = useLiveTable("messages");
   const [conversations, setConversations] = useState([]);
-  const [version, setVersion] = useState(0);
-  const [live, setLive] = useState(true);
   const [error, setError] = useState("");
-
-  const refresh = () => setVersion((v) => v + 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,25 +236,34 @@ function MessagesProvider({ userId, children }) {
     return () => { cancelled = true; };
   }, [version]);
 
-  useEffect(() => {
-    const unsubscribe = subscribeToMessages(refresh, setLive);
-    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      unsubscribe();
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
-
-  // While the live connection is down, ask instead.
-  useEffect(() => {
-    if (live) return;
-    const t = setInterval(refresh, 15_000);
-    return () => clearInterval(t);
-  }, [live]);
-
   const unreadTotal = conversations.reduce((sum, c) => sum + c.unread, 0);
   return <MessagesContext.Provider value={{ userId, conversations, unreadTotal, version, refresh, live, error }}>{children}</MessagesContext.Provider>;
+}
+
+// Above the pages for the same reason: the count of new orders in the menu.
+// `enabled` is false for employees, who may not read orders at all.
+const OrdersContext = createContext(null);
+
+function OrdersProvider({ enabled, children }) {
+  const { version, live } = useLiveTable("orders", enabled);
+  const [orders, setOrders] = useState(null); // null = loading
+  const [error, setError] = useState("");
+  const lastRequest = useRef(0);
+
+  // Resolves once the new list is shown. An older, slower answer is ignored.
+  const reload = () => {
+    const request = ++lastRequest.current;
+    const ifLatest = (apply) => (value) => { if (request === lastRequest.current) apply(value); };
+    return listOrders().then(
+      ifLatest((rows) => { setOrders(rows); setError(""); }),
+      ifLatest(() => setError("Buyurtmalarni yuklab bo'lmadi")),
+    );
+  };
+
+  useEffect(() => { if (enabled) reload(); }, [enabled, version]);
+
+  const newCount = (orders || []).filter((o) => o.status === "new").length;
+  return <OrdersContext.Provider value={{ orders, newCount, live, error, reload }}>{children}</OrdersContext.Provider>;
 }
 
 function csvCell(value) {
@@ -860,9 +897,12 @@ function IconButton({ icon: Icon, label, onClick }) {
 
 /* ---------- Sidebar ---------- */
 const ROLE_LABEL = { owner: "Asoschi", admin: "Administrator", employee: "Xodim" };
+const isAdminProfile = (profile) => profile?.role === "owner" || profile?.role === "admin";
 
 function Sidebar({ active, setActive, profile, profileLoading }) {
   const { unreadTotal } = useContext(MessagesContext);
+  const { newCount } = useContext(OrdersContext);
+  const badges = { messages: unreadTotal, orders: newCount };
   const displayName = profile?.full_name || "...";
   const displaySubtitle = profile
     ? [profile.position || ROLE_LABEL[profile.role], "Aethion Group"].filter(Boolean).join(" · ")
@@ -889,10 +929,10 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
 
       {/* nav */}
       <div className="aethion-scroll" style={{ display: "flex", flexDirection: "column", gap: 3, flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {NAV.map((n, i) => {
-          const on = i === active;
+        {NAV.filter((n) => !n.adminOnly || isAdminProfile(profile)).map((n) => {
+          const on = n.view === active;
           return (
-            <button key={i} onClick={() => setActive(i)} style={{
+            <button key={n.view} onClick={() => setActive(n.view)} style={{
               display: "flex", alignItems: "center", gap: 12, padding: "11px 14px",
               borderRadius: 13, border: "none", cursor: "pointer", position: "relative",
               background: on ? "rgba(255,255,255,0.08)" : "transparent",
@@ -905,12 +945,12 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
               }} />}
               <n.icon size={18} strokeWidth={on ? 2.4 : 2} />
               <span style={{ flex: 1 }}>{n.label}</span>
-              {n.badge && unreadTotal > 0 && (
+              {badges[n.badge] > 0 && (
                 <span style={{
                   background: "#ABA6EA", color: "#fff", fontSize: 11, fontWeight: 700,
                   minWidth: 20, height: 20, borderRadius: 20, display: "flex",
                   alignItems: "center", justifyContent: "center", padding: "0 6px",
-                }}>{unreadTotal}</span>
+                }}>{badges[n.badge]}</span>
               )}
             </button>
           );
@@ -1202,7 +1242,7 @@ function TeamView({ profile, setActive }) {
   const [error, setError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
 
-  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
+  const isAdmin = isAdminProfile(profile);
 
   const refresh = () => {
     setLoading(true);
@@ -1566,7 +1606,7 @@ function ProjectsView({ profile, setActive }) {
   const [editing, setEditing] = useState(undefined); // undefined = closed, null = new project
   const [github, setGithub] = useState({}); // null = request failed
 
-  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
+  const isAdmin = isAdminProfile(profile);
   const items = filter === "Barchasi" ? projects : projects.filter((p) => PROJECT_STATUS_LABEL[p.status] === filter);
 
   // Asked again only when the set of repos changes, not on every edit.
@@ -2069,6 +2109,221 @@ function MessagesView({ setActive }) {
         {selected ? <Thread key={selected.id} peer={selected} /> : (
           <div style={{ flex: 1, minWidth: 0, background: C.card, borderRadius: 24, display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, fontSize: 13 }}>
             Yozishish uchun chapdan xodimni tanlang
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- View: Buyurtmalar (Orders from the landing page) ---------- */
+// Keys are the order_status enum in 0006_orders.sql.
+const ORDER_STATUS = {
+  new:       { label: "Yangi",        bg: C.butter,  ink: C.butterInk },
+  contacted: { label: "Bog'lanildi",  bg: C.blue,    ink: C.blueInk },
+  agreed:    { label: "Kelishildi",   bg: C.sage,    ink: C.sageInk },
+  rejected:  { label: "Rad etildi",   bg: C.track,   ink: C.sub },
+};
+const ORDER_FILTERS = ["Barchasi", ...Object.values(ORDER_STATUS).map((s) => s.label)];
+
+// The landing sends these exact values. One missing here is shown as it came.
+const ORDER_SERVICE_LABEL = {
+  "Web platform or SaaS": "Veb-platforma yoki SaaS",
+  "Mobile application": "Mobil ilova",
+  "AI and automation": "AI va avtomatlashtirish",
+  "Marketplace integration": "Marketpleys integratsiyasi",
+  "Product design or prototype": "Dizayn yoki prototip",
+  "Other / Help me decide": "Boshqa / maslahat kerak",
+};
+const serviceText = (service) => ORDER_SERVICE_LABEL[service] || service;
+
+function contactHref(contact) {
+  return contact.includes("@")
+    ? `mailto:${encodeURIComponent(contact).replace("%40", "@")}`
+    : `tel:${contact.replace(/[^\d+]/g, "")}`;
+}
+
+function OrderStatusTag({ status }) {
+  const s = ORDER_STATUS[status];
+  return <span style={{ background: s.bg, color: s.ink, fontSize: 10.5, fontWeight: 700, padding: "3px 9px", borderRadius: 20, whiteSpace: "nowrap", flexShrink: 0 }}>{s.label}</span>;
+}
+
+function OrderRow({ order, selected, onClick }) {
+  return (
+    <button onClick={onClick} aria-current={selected} style={{
+      display: "block", width: "100%", padding: "12px 12px", borderRadius: 14, border: "none", cursor: "pointer", textAlign: "left",
+      background: selected ? C.soft : "transparent", fontFamily: FONT, flexShrink: 0,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ color: C.ink, fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.name}</span>
+        <OrderStatusTag status={order.status} />
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, color: C.sub, fontSize: 11.5, marginTop: 4 }}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{serviceText(order.service)}</span>
+        <span style={{ flexShrink: 0 }}>{daysAgo(order.created_at) <= 0 ? clockText(order.created_at) : dayText(order.created_at)}</span>
+      </div>
+    </button>
+  );
+}
+
+// Mounted with key={order.id}. `draft` is the unsaved note, undefined when the
+// saved one is shown; the page keeps it so that opening another order doesn't
+// lose it.
+function OrderDetail({ order, employees, draft, setDraft }) {
+  const { reload } = useContext(OrdersContext);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const note = draft ?? order.note ?? "";
+  const noteChanged = note.trim() !== (order.note ?? "");
+  // Only they can open this page. Someone assigned earlier stays selectable.
+  const assignees = employees.filter((e) => (e.role !== "employee" && e.status !== "suspended") || e.id === order.assignee_id);
+
+  const run = async (action) => {
+    setError("");
+    setBusy(true);
+    try {
+      await action();
+      await reload();
+    } catch (err) {
+      setError(`Amal bajarilmadi: ${err.message}`);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+    return true;
+  };
+
+  const saveNote = async () => {
+    if (await run(() => updateOrder(order.id, { note: note.trim() || null }))) setDraft(undefined);
+  };
+
+  return (
+    <div className="aethion-scroll" style={{ flex: 1, minWidth: 0, background: C.card, borderRadius: 24, padding: "22px 24px", overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 14 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 18, overflowWrap: "anywhere" }}>{order.name}</div>
+          <div style={{ color: C.sub, fontSize: 12, marginTop: 3 }}>{order.reference} · {dayText(order.created_at)}, {clockText(order.created_at)}</div>
+        </div>
+        <a href={contactHref(order.contact)} style={{ display: "flex", alignItems: "center", gap: 8, background: C.ink, color: "#fff", borderRadius: 12, padding: "10px 16px", fontWeight: 700, fontSize: 12.5, textDecoration: "none", overflowWrap: "anywhere" }}>
+          {order.contact.includes("@") ? <Mail size={14} style={{ flexShrink: 0 }} /> : <Phone size={14} style={{ flexShrink: 0 }} />} {order.contact}
+        </a>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
+        {[["Xizmat", serviceText(order.service)], ["Budjet", order.budget], ["Muddat", order.deadline]].map(([label, value]) => (
+          <div key={label} style={{ background: C.soft, borderRadius: 14, padding: "11px 14px" }}>
+            <div style={{ color: C.sub, fontSize: 11, fontWeight: 600 }}>{label}</div>
+            <div style={{ color: value ? C.ink : C.sub, fontSize: 13, fontWeight: 600, marginTop: 3, overflowWrap: "anywhere" }}>{value || "Ko'rsatilmagan"}</div>
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <div style={PROJECT_FIELD_LABEL}>Loyiha tavsifi</div>
+        <div style={{ color: C.ink, fontSize: 13.5, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{order.brief}</div>
+      </div>
+
+      <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div role="group" aria-label="Holat">
+          <span style={PROJECT_FIELD_LABEL}>Holat</span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {Object.entries(ORDER_STATUS).map(([value, s]) => {
+              const on = value === order.status;
+              return (
+                <button key={value} type="button" aria-pressed={on} disabled={busy} onClick={() => !on && run(() => updateOrder(order.id, { status: value }))} style={{
+                  border: `1px solid ${on ? "transparent" : C.line}`, background: on ? s.bg : C.soft, color: on ? s.ink : C.sub,
+                  borderRadius: 20, padding: "8px 15px", fontFamily: FONT, fontSize: 12.5, fontWeight: 700, cursor: busy || on ? "default" : "pointer",
+                }}>{s.label}</button>
+              );
+            })}
+          </div>
+        </div>
+
+        <label style={{ maxWidth: 320 }}>
+          <span style={PROJECT_FIELD_LABEL}>Mas'ul</span>
+          <select value={order.assignee_id ?? ""} disabled={busy} onChange={(e) => { const id = e.target.value || null; run(() => updateOrder(order.id, { assignee_id: id })); }} style={PROJECT_FIELD}>
+            <option value="">Belgilanmagan</option>
+            {assignees.map((e) => <option key={e.id} value={e.id}>{e.full_name}</option>)}
+          </select>
+        </label>
+
+        <div>
+          <label>
+            <span style={PROJECT_FIELD_LABEL}>Izoh (mijozga ko'rinmaydi)</span>
+            <textarea rows={3} maxLength={2000} value={note} onChange={(e) => setDraft(e.target.value)} placeholder="Suhbat natijasi, kelishilgan narx, keyingi qadam" style={{ ...PROJECT_FIELD, resize: "vertical", display: "block" }} />
+          </label>
+          {noteChanged && (
+            <button type="button" disabled={busy} onClick={saveNote} style={{
+              marginTop: 8, background: C.ink, color: "#fff", border: "none", borderRadius: 12, padding: "10px 16px", fontWeight: 700, fontSize: 12.5, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1,
+            }}>Izohni saqlash</button>
+          )}
+        </div>
+
+        {error && (
+          <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
+            <AlertCircle size={15} style={{ flexShrink: 0 }} /> {error}
+          </div>
+        )}
+
+        <button type="button" disabled={busy} onClick={() => (confirmDelete ? run(() => deleteOrder(order.id)) : setConfirmDelete(true))} style={{
+          alignSelf: "flex-start", border: "none", borderRadius: 12, padding: confirmDelete ? "10px 16px" : "10px 0", fontWeight: 700, fontSize: 12.5, cursor: busy ? "default" : "pointer",
+          background: confirmDelete ? C.neg : "transparent", color: confirmDelete ? "#fff" : C.neg,
+        }}>
+          {confirmDelete ? "Butunlay o'chirilsinmi? Qaytarib bo'lmaydi" : "Buyurtmani o'chirish"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function OrdersView({ setActive }) {
+  const { orders, live, error } = useContext(OrdersContext);
+  const [employees, setEmployees] = useState([]);
+  const [employeesError, setEmployeesError] = useState("");
+  const [filter, setFilter] = useState("Barchasi");
+  const [selectedId, setSelectedId] = useState(null);
+  const [drafts, setDrafts] = useState({});
+
+  useEffect(() => {
+    listEmployees().then(setEmployees).catch(() => setEmployeesError("Xodimlar ro'yxatini yuklab bo'lmadi"));
+  }, []);
+
+  const all = orders || [];
+  const items = filter === "Barchasi" ? all : all.filter((o) => ORDER_STATUS[o.status].label === filter);
+  // From the full list: changing the status must not close the open order.
+  const selected = all.find((o) => o.id === selectedId);
+  const problem = error || employeesError || (!live && "Jonli ulanish uzildi, qayta ulanmoqda. Yangi buyurtmalar biroz kechikishi mumkin.");
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
+      <Topbar title="Buyurtmalar" subtitle="Saytdan kelgan arizalar" setActive={setActive} />
+      <FilterPills value={filter} onChange={setFilter} options={ORDER_FILTERS} />
+      {problem && (
+        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5, background: "rgba(197,106,92,0.08)", padding: "10px 14px", borderRadius: 12 }}>
+          <AlertCircle size={15} style={{ flexShrink: 0 }} /> {problem}
+        </div>
+      )}
+      <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
+        <div className="aethion-scroll" style={{ width: "36%", maxWidth: 340, flexShrink: 0, minHeight: 0, background: C.card, borderRadius: 24, padding: "14px 10px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", overflowX: "hidden" }}>
+          {orders === null && !error && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sub, fontSize: 13, padding: 10 }}>
+              <Loader2 size={16} className="aethion-spin" /> Yuklanmoqda...
+            </div>
+          )}
+          {orders && items.length === 0 && (
+            <div style={{ color: C.sub, fontSize: 12.5, padding: 10 }}>{all.length === 0 ? "Hali buyurtma yo'q. Saytdagi forma to'ldirilsa, shu yerda chiqadi." : "Bu holatda buyurtma yo'q."}</div>
+          )}
+          {items.map((o) => <OrderRow key={o.id} order={o} selected={o.id === selectedId} onClick={() => setSelectedId(o.id)} />)}
+          {all.length === ORDERS_LIMIT && <div style={{ color: C.sub, fontSize: 11.5, padding: 10 }}>Eng so'nggi {ORDERS_LIMIT} ta buyurtma ko'rsatilgan</div>}
+        </div>
+
+        {selected ? (
+          <OrderDetail key={selected.id} order={selected} employees={employees} draft={drafts[selected.id]} setDraft={(text) => setDrafts((d) => ({ ...d, [selected.id]: text }))} />
+        ) : (
+          <div style={{ flex: 1, minWidth: 0, background: C.card, borderRadius: 24, display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, fontSize: 13 }}>
+            Ko'rish uchun chapdan buyurtmani tanlang
           </div>
         )}
       </div>
@@ -2781,6 +3036,7 @@ export default function App() {
 
       <ProjectsProvider>
       <MessagesProvider userId={session.user.id}>
+      <OrdersProvider enabled={isAdminProfile(profile)}>
       <div style={{ display: "flex", gap: 20, width: "100%", maxWidth: 1800, height: "100%", margin: "0 auto", alignItems: "stretch" }}>
         <Sidebar active={active} setActive={setActive} profile={profile} profileLoading={profileLoading} />
 
@@ -2791,8 +3047,10 @@ export default function App() {
         {active === 4 && <PerformanceView setActive={setActive} />}
         {active === 5 && <FinanceView setActive={setActive} />}
         {active === 6 && <MessagesView setActive={setActive} />}
+        {active === 8 && isAdminProfile(profile) && <OrdersView setActive={setActive} />}
         {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} setActive={setActive} />}
       </div>
+      </OrdersProvider>
       </MessagesProvider>
       </ProjectsProvider>
     </div>
