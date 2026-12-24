@@ -54,11 +54,15 @@ Deno.serve(async (req) => {
 
   const { data: callerProfile, error: profileErr } = await callerClient
     .from("profiles")
-    .select("role")
+    .select("role, status")
     .eq("id", userData.user.id)
     .single();
 
-  if (profileErr || !callerProfile || !["owner", "admin"].includes(callerProfile.role)) {
+  if (
+    profileErr || !callerProfile ||
+    !["owner", "admin"].includes(callerProfile.role) ||
+    callerProfile.status === "suspended"
+  ) {
     return json({ error: "Faqat admin xodim qo'sha oladi" }, 403);
   }
 
@@ -112,7 +116,10 @@ Deno.serve(async (req) => {
       ...(body.department_id ? { department_id: body.department_id } : {}),
       ...(body.position ? { position: body.position } : {}),
     })
-    .eq("id", invited.user.id);
+    .eq("id", invited.user.id)
+    // Inviting an unconfirmed address again returns the existing user; that
+    // must not demote an owner who hasn't confirmed yet.
+    .neq("role", "owner");
 
   if (updateErr) {
     // The account was created (as a plain employee); the rest just didn't get
