@@ -54,11 +54,15 @@ Deno.serve(async (req) => {
 
   const { data: callerProfile, error: profileErr } = await callerClient
     .from("profiles")
-    .select("role")
+    .select("role, status")
     .eq("id", userData.user.id)
     .single();
 
-  if (profileErr || !callerProfile || !["owner", "admin"].includes(callerProfile.role)) {
+  if (
+    profileErr || !callerProfile ||
+    !["owner", "admin"].includes(callerProfile.role) ||
+    callerProfile.status === "suspended"
+  ) {
     return json({ error: "Faqat admin xodim qo'sha oladi" }, 403);
   }
 
@@ -91,8 +95,10 @@ Deno.serve(async (req) => {
     auth: { persistSession: false },
   });
 
+  // The role is not passed as user metadata: clients can set that themselves
+  // on signup, so the database ignores it. It is written below instead.
   const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
-    data: { full_name: fullName, role },
+    data: { full_name: fullName },
   });
 
   if (inviteErr) {
@@ -103,20 +109,22 @@ Deno.serve(async (req) => {
     );
   }
 
-  if (body.department_id || body.position) {
-    const { error: updateErr } = await admin
-      .from("profiles")
-      .update({
-        department_id: body.department_id ?? null,
-        position: body.position ?? null,
-      })
-      .eq("id", invited.user.id);
+  const { error: updateErr } = await admin
+    .from("profiles")
+    .update({
+      role,
+      ...(body.department_id ? { department_id: body.department_id } : {}),
+      ...(body.position ? { position: body.position } : {}),
+    })
+    .eq("id", invited.user.id)
+    // Inviting an unconfirmed address again returns the existing user; that
+    // must not demote an owner who hasn't confirmed yet.
+    .neq("role", "owner");
 
-    if (updateErr) {
-      // The account was created; profile fields just didn't get set.
-      // Surface this instead of silently swallowing it.
-      return json({ ok: true, id: invited.user.id, warning: "Xodim yaratildi, lekin bo'lim/lavozim saqlanmadi" }, 201);
-    }
+  if (updateErr) {
+    // The account was created (as a plain employee); the rest just didn't get
+    // set. Surface this instead of silently swallowing it.
+    return json({ ok: true, id: invited.user.id, warning: "Xodim yaratildi, lekin rol/bo'lim/lavozim saqlanmadi" }, 201);
   }
 
   return json({ ok: true, id: invited.user.id }, 201);
