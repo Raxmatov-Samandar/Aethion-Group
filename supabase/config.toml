@@ -1,0 +1,4 @@
+# Called by the landing page's server with a Vercel token, not a Supabase one.
+# The function checks that token itself.
+[functions.submit-order]
+verify_jwt = false
