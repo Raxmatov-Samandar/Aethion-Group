@@ -138,6 +138,11 @@ function formatDeadline(isoDate) {
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
 
+function todayText() {
+  const d = new Date();
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 function isOverdue(p) {
   if (!p.deadline || p.status === "done") return false;
   const [y, m, d] = p.deadline.split("-").map(Number);
@@ -662,7 +667,7 @@ function Topbar({ title, subtitle, setActive }) {
     <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
       <div>
         <div style={{ color: C.ink, fontWeight: 800, fontSize: 22, letterSpacing: "-0.02em" }}>{title}</div>
-        <div style={{ color: C.sub, fontSize: 13, marginTop: 2 }}>{subtitle} · 17 Iyul 2026</div>
+        <div style={{ color: C.sub, fontSize: 13, marginTop: 2 }}>{subtitle} · {todayText()}</div>
       </div>
 
       <div ref={searchRef} style={{ position: "relative", flex: 1, maxWidth: 380, marginLeft: "auto" }}>
@@ -1858,7 +1863,7 @@ function MessagesView({ setActive }) {
 }
 
 /* ---------- View: Sozlamalar (Settings) ---------- */
-function ChangePasswordForm({ onDone }) {
+function ChangePasswordForm({ onDone, onCancel }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -1932,7 +1937,7 @@ function ChangePasswordForm({ onDone }) {
         }}>
           {submitting && <Loader2 size={13} className="aethion-spin" />} Saqlash
         </button>
-        <button type="button" onClick={onDone} style={{
+        <button type="button" onClick={onCancel} style={{
           border: `1px solid ${C.line}`, background: "transparent", color: C.sub,
           borderRadius: 12, padding: "9px 14px", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
         }}>
@@ -2138,7 +2143,10 @@ function SettingsView({ profile, onProfileUpdated, setActive }) {
                 )}
               </div>
               {changingPassword && (
-                <ChangePasswordForm onDone={() => { setChangingPassword(false); setPasswordChanged(true); }} />
+                <ChangePasswordForm
+                  onDone={() => { setChangingPassword(false); setPasswordChanged(true); }}
+                  onCancel={() => setChangingPassword(false)}
+                />
               )}
             </div>
           </div>

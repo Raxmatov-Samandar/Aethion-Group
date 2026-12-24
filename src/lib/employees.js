@@ -31,10 +31,11 @@ export async function inviteEmployee({ email, fullName, departmentId, position, 
     },
   });
   if (error) {
-    // supabase-js wraps non-2xx responses in a generic FunctionsHttpError;
-    // the actual message from our function is in error.context.
-    const message = error.context?.error || error.message || "Xodim qo'shilmadi";
-    throw new Error(message);
+    // supabase-js wraps non-2xx responses in a generic FunctionsHttpError; our
+    // function's own message is in the body of error.context, a Response. On a
+    // network failure there is no Response to read.
+    const body = await error.context?.json?.().catch(() => null);
+    throw new Error(body?.error || "Xodim qo'shilmadi");
   }
   return data;
 }
