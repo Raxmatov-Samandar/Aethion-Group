@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import {
   LayoutDashboard, Users, FolderKanban, ListChecks, TrendingUp,
@@ -13,6 +13,7 @@ import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
 import { getCurrentProfile } from "./lib/auth";
 import { listEmployees, listDepartments, inviteEmployee, suspendEmployee, updateOwnProfile, uploadAvatar } from "./lib/employees";
 import { listProjects, saveProject, deleteProject, loadGithubInfo, parseRepo } from "./lib/projects";
+import { THREAD_PAGE, listConversations, loadThread, sendMessage, markMessagesRead, subscribeToMessages } from "./lib/messages";
 
 /* ---------- Design tokens (Zarss-inspired, adapted for Aethion) ---------- */
 const C = {
@@ -48,7 +49,7 @@ const NAV = [
   { icon: ListChecks,      label: "Vazifalar",         subtitle: "Barcha vazifalar holati" },
   { icon: TrendingUp,      label: "Samaradorlik",      subtitle: "Jamoa samaradorlik ko'rsatkichlari" },
   { icon: Wallet,          label: "Moliya",            subtitle: "Balans va tranzaksiyalar" },
-  { icon: MessageSquare,   label: "Xabarlar", badge: 4, subtitle: "Suhbatlar" },
+  { icon: MessageSquare,   label: "Xabarlar", badge: true, subtitle: "Suhbatlar" },
   { icon: Settings,        label: "Sozlamalar",        subtitle: "Profil va tizim sozlamalari" },
 ];
 
@@ -149,9 +150,14 @@ function isOverdue(p) {
   return new Date(y, m - 1, d + 1) <= new Date();
 }
 
-function lastPushText(isoString) {
+// Calendar days, not 24-hour periods: 23:00 yesterday is 1.
+function daysAgo(isoString) {
   const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const days = Math.round((dayStart(new Date()) - dayStart(new Date(isoString))) / 86_400_000);
+  return Math.round((dayStart(new Date()) - dayStart(new Date(isoString))) / 86_400_000);
+}
+
+function lastPushText(isoString) {
+  const days = daysAgo(isoString);
   if (days <= 0) return "bugun yangilangan";
   if (days === 1) return "kecha yangilangan";
   if (days < 30) return `${days} kun oldin yangilangan`;
@@ -179,6 +185,48 @@ function ProjectsProvider({ children }) {
   useEffect(() => { reload(); }, []);
 
   return <ProjectsContext.Provider value={{ projects, loading, error, reload }}>{children}</ProjectsContext.Provider>;
+}
+
+// Lives above the pages so the unread count in the menu stays live everywhere.
+// `version` goes up whenever something may have changed; the conversation list
+// and the open thread reload on it.
+const MessagesContext = createContext(null);
+
+function MessagesProvider({ userId, children }) {
+  const [conversations, setConversations] = useState([]);
+  const [version, setVersion] = useState(0);
+  const [live, setLive] = useState(true);
+  const [error, setError] = useState("");
+
+  const refresh = () => setVersion((v) => v + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    listConversations()
+      .then((rows) => { if (!cancelled) { setConversations(rows); setError(""); } })
+      .catch(() => { if (!cancelled) setError("Suhbatlarni yuklab bo'lmadi"); });
+    return () => { cancelled = true; };
+  }, [version]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToMessages(refresh, setLive);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  // While the live connection is down, ask instead.
+  useEffect(() => {
+    if (live) return;
+    const t = setInterval(refresh, 15_000);
+    return () => clearInterval(t);
+  }, [live]);
+
+  const unreadTotal = conversations.reduce((sum, c) => sum + c.unread, 0);
+  return <MessagesContext.Provider value={{ userId, conversations, unreadTotal, version, refresh, live, error }}>{children}</MessagesContext.Provider>;
 }
 
 function csvCell(value) {
@@ -265,31 +313,6 @@ const FIN_DIST = [
   { name: "AliBrand",    value: 22, color: "#C7D5AD" },
   { name: "ZoomSelling", value: 16, color: "#AEC1CC" },
 ];
-
-const CONVERSATIONS = [
-  { name: "Jasur Karimov",     last: "API endpoint tayyor, tekshirib chiqasizmi?",  time: "5 daq",  unread: 2 },
-  { name: "Dilnoza Yusupova",  last: "Tracking ekrani dizaynini yubordim",          time: "24 daq", unread: 0 },
-  { name: "Bekzod Rahimov",    last: "Deploy xatosi hal qilindi.",                  time: "1 soat", unread: 0 },
-  { name: "Nigora Tosheva",    last: "CRM dashboard uchun fikringiz kerak",         time: "2 soat", unread: 1 },
-  { name: "Malika Nazarova",   last: "Ertangi uchrashuv soat 10:00 da",             time: "3 soat", unread: 0 },
-  { name: "Kamola Saidova",    last: "Reels tayyor, ko'rib chiqing",                time: "Kecha",  unread: 0 },
-];
-
-const CHAT = [
-  { from: "them", text: "Salom! LingRow uchun API endpointlarini tugatdim.",  time: "10:12" },
-  { from: "them", text: "Grading logikasi ham qo'shildi, test qilib ko'rdim.", time: "10:13" },
-  { from: "me",   text: "Zo'r! Pull request tashladingmi?",                   time: "10:15" },
-  { from: "them", text: "Ha, #142 da. Tekshirib chiqing.",                    time: "10:16" },
-  { from: "me",   text: "Ko'rib chiqaman va bugun javob beraman.",            time: "10:20" },
-];
-
-function chatFor(conv, idx) {
-  if (idx === 0) return CHAT;
-  return [
-    { from: "them", text: conv.last, time: conv.time },
-    { from: "me",   text: "Xabaringiz uchun rahmat, ko'rib chiqaman.", time: "hozir" },
-  ];
-}
 
 /* ---------- Avatar (initials, no photos, no emoji) ---------- */
 const AV_COLORS = [
@@ -839,6 +862,7 @@ function IconButton({ icon: Icon, label, onClick }) {
 const ROLE_LABEL = { owner: "Asoschi", admin: "Administrator", employee: "Xodim" };
 
 function Sidebar({ active, setActive, profile, profileLoading }) {
+  const { unreadTotal } = useContext(MessagesContext);
   const displayName = profile?.full_name || "...";
   const displaySubtitle = profile
     ? [profile.position || ROLE_LABEL[profile.role], "Aethion Group"].filter(Boolean).join(" · ")
@@ -881,12 +905,12 @@ function Sidebar({ active, setActive, profile, profileLoading }) {
               }} />}
               <n.icon size={18} strokeWidth={on ? 2.4 : 2} />
               <span style={{ flex: 1 }}>{n.label}</span>
-              {n.badge && (
+              {n.badge && unreadTotal > 0 && (
                 <span style={{
                   background: "#ABA6EA", color: "#fff", fontSize: 11, fontWeight: 700,
                   minWidth: 20, height: 20, borderRadius: 20, display: "flex",
                   alignItems: "center", justifyContent: "center", padding: "0 6px",
-                }}>{n.badge}</span>
+                }}>{unreadTotal}</span>
               )}
             </button>
           );
@@ -1799,64 +1823,254 @@ function FinanceView({ setActive }) {
 }
 
 /* ---------- View: Xabarlar (Messages) ---------- */
+function clockText(isoString) {
+  const d = new Date(isoString);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function dayText(isoString) {
+  const days = daysAgo(isoString);
+  if (days <= 0) return "Bugun";
+  if (days === 1) return "Kecha";
+  const d = new Date(isoString);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function ConversationRow({ peer, conv, selected, onClick }) {
+  const last = conv && (daysAgo(conv.last_at) <= 0 ? clockText(conv.last_at) : dayText(conv.last_at));
+  return (
+    <button onClick={onClick} aria-current={selected} style={{
+      display: "flex", alignItems: "center", gap: 10, padding: "10px 10px", borderRadius: 14, border: "none", cursor: "pointer", textAlign: "left",
+      background: selected ? C.soft : "transparent", fontFamily: FONT, flexShrink: 0,
+    }}>
+      <Avatar name={peer.full_name} size={36} src={peer.avatar_url} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+          <span style={{ color: C.ink, fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{peer.full_name}</span>
+          {last && <span style={{ color: C.sub, fontSize: 10.5, flexShrink: 0 }}>{last}</span>}
+        </div>
+        <div style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginTop: 1 }}>
+          {conv ? `${conv.last_from_me ? "Siz: " : ""}${conv.last_body}` : peer.position || "Hali yozishma yo'q"}
+        </div>
+      </div>
+      {conv?.unread > 0 && (
+        <span aria-label={`${conv.unread} ta o'qilmagan`} style={{ background: C.peri, color: "#fff", fontSize: 10.5, fontWeight: 700, minWidth: 18, height: 18, padding: "0 5px", borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{conv.unread}</span>
+      )}
+    </button>
+  );
+}
+
+// Adds a freshly loaded newest page to what is already shown. If more than a
+// whole page arrived while offline the two don't meet, so start over from the
+// page instead of leaving a silent gap.
+function mergeThread(thread, page) {
+  const full = page.length === THREAD_PAGE;
+  if (!thread) return { messages: page, hasOlder: full };
+  const fresh = new Set(page.map((m) => m.id));
+  const kept = thread.messages.filter((m) => !fresh.has(m.id));
+  const pending = kept.filter((m) => m.pending);
+  if (full && kept.length === thread.messages.length) return { messages: [...page, ...pending], hasOlder: true };
+  return { messages: [...kept.filter((m) => !m.pending), ...page, ...pending], hasOlder: thread.hasOlder };
+}
+
+// Mounted with key={peer.id}, so each conversation has its own state.
+function Thread({ peer }) {
+  const { userId, version, refresh } = useContext(MessagesContext);
+  const [thread, setThread] = useState(null); // { messages, hasOlder }, null = first load
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const scrollRef = useRef(null);
+  const atBottom = useRef(true);
+  const heightBeforeOlder = useRef(null);
+
+  const messages = thread?.messages;
+  const changeMessages = (fn) => setThread((t) => ({ ...t, messages: fn(t.messages) }));
+
+  useEffect(() => {
+    let cancelled = false;
+    loadThread(userId, peer.id)
+      .then((page) => {
+        if (cancelled) return;
+        setError("");
+        setThread((t) => mergeThread(t, page));
+        // A hidden tab hasn't been read; becoming visible bumps `version`.
+        if (document.visibilityState === "visible" && page.some((m) => m.sender_id === peer.id && !m.read_at)) {
+          markMessagesRead(peer.id).then(refresh).catch(() => {});
+        }
+      })
+      .catch(() => { if (!cancelled) setError("Xabarlarni yuklab bo'lmadi"); });
+    return () => { cancelled = true; };
+  }, [version]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (heightBeforeOlder.current !== null) {
+      el.scrollTop += el.scrollHeight - heightBeforeOlder.current;
+      heightBeforeOlder.current = null;
+    } else if (atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  const showOlder = async () => {
+    setLoadingOlder(true);
+    try {
+      const page = await loadThread(userId, peer.id, messages[0].created_at);
+      heightBeforeOlder.current = scrollRef.current.scrollHeight;
+      setThread((t) => ({ messages: [...page, ...t.messages], hasOlder: page.length === THREAD_PAGE }));
+    } catch {
+      setError("Oldingi xabarlarni yuklab bo'lmadi");
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const send = async () => {
+    const body = text.trim();
+    if (!body || !messages) return;
+    const id = crypto.randomUUID();
+    atBottom.current = true;
+    changeMessages((shown) => [...shown, { id, sender_id: userId, body, created_at: new Date().toISOString(), pending: true }]);
+    setText("");
+    setError("");
+    try {
+      const saved = await sendMessage({ id, recipientId: peer.id, body });
+      changeMessages((shown) => shown.map((m) => (m.id === id ? saved : m)));
+      refresh();
+    } catch {
+      changeMessages((shown) => shown.filter((m) => m.id !== id || !m.pending));
+      setText((current) => current || body);
+      setError("Xabar yuborilmadi, qayta urinib ko'ring");
+    }
+  };
+
+  const suspended = peer.status === "suspended";
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, background: C.card, borderRadius: 24, display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: `1px solid ${C.line}`, flexShrink: 0 }}>
+        <Avatar name={peer.full_name} size={38} src={peer.avatar_url} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: C.ink, fontWeight: 700, fontSize: 14 }}>{peer.full_name}</div>
+          <div style={{ color: C.sub, fontSize: 11.5, fontWeight: 600 }}>{peer.position || ROLE_LABEL[peer.role]}</div>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef} className="aethion-scroll" role="log" aria-label={`${peer.full_name} bilan yozishma`}
+        onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+        style={{ flex: 1, minHeight: 0, padding: "20px 24px", display: "flex", flexDirection: "column", gap: 12, overflowY: "auto" }}
+      >
+        {!thread && !error && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sub, fontSize: 13 }}>
+            <Loader2 size={16} className="aethion-spin" /> Yuklanmoqda...
+          </div>
+        )}
+        {messages?.length === 0 && <div style={{ color: C.sub, fontSize: 13, margin: "auto" }}>Hali yozishma yo'q. Birinchi xabarni yozing.</div>}
+        {thread?.hasOlder && (
+          <button onClick={showOlder} disabled={loadingOlder} style={{ alignSelf: "center", border: `1px solid ${C.line}`, background: "transparent", color: C.sub, borderRadius: 12, padding: "7px 14px", fontWeight: 600, fontSize: 12, cursor: "pointer", flexShrink: 0 }}>
+            {loadingOlder ? "Yuklanmoqda..." : "Oldingi xabarlar"}
+          </button>
+        )}
+        {messages?.map((m, i) => {
+          const mine = m.sender_id === userId;
+          const day = dayText(m.created_at);
+          return (
+            <React.Fragment key={m.id}>
+              {(i === 0 || dayText(messages[i - 1].created_at) !== day) && (
+                <div style={{ alignSelf: "center", color: C.sub, fontSize: 11, fontWeight: 600, flexShrink: 0 }}>{day}</div>
+              )}
+              <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", flexShrink: 0 }}>
+                <div style={{
+                  maxWidth: "64%", padding: "10px 14px", borderRadius: 16,
+                  background: mine ? C.ink : C.soft, color: mine ? "#fff" : C.ink,
+                  fontSize: 13, lineHeight: 1.5, opacity: m.pending ? 0.6 : 1,
+                  whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+                }}>
+                  {m.body}
+                  <div style={{ fontSize: 10, marginTop: 4, opacity: 0.6 }}>{m.pending ? "Yuborilmoqda..." : clockText(m.created_at)}</div>
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {error && (
+        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5, padding: "0 24px 10px", flexShrink: 0 }}>
+          <AlertCircle size={15} style={{ flexShrink: 0 }} /> {error}
+        </div>
+      )}
+
+      {suspended ? (
+        <div style={{ padding: "18px 24px", borderTop: `1px solid ${C.line}`, color: C.sub, fontSize: 12.5, flexShrink: 0 }}>Bu xodim to'xtatilgan, unga yozib bo'lmaydi.</div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); send(); }} style={{ display: "flex", alignItems: "flex-end", gap: 10, padding: "14px 20px", borderTop: `1px solid ${C.line}`, flexShrink: 0 }}>
+          <textarea
+            rows={1} maxLength={4000} autoFocus value={text} aria-label="Xabar matni" placeholder="Xabar yozing..."
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              send();
+            }}
+            style={{
+              flex: 1, background: C.soft, borderRadius: 14, border: "none", outline: "none", padding: "11px 16px", minHeight: 42, maxHeight: 140,
+              color: C.ink, fontSize: 13, lineHeight: 1.5, fontFamily: FONT, resize: "none", fieldSizing: "content",
+            }}
+          />
+          <button type="submit" aria-label="Yuborish" disabled={!text.trim() || !messages} style={{ width: 42, height: 42, borderRadius: 14, background: C.ink, border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, opacity: text.trim() ? 1 : 0.5 }}>
+            <Send size={16} color="#fff" />
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function MessagesView({ setActive }) {
-  const [selected, setSelected] = useState(0);
-  const conv = CONVERSATIONS[selected];
+  const { userId, conversations, live, error } = useContext(MessagesContext);
+  const [employees, setEmployees] = useState(null); // null = loading
+  const [employeesError, setEmployeesError] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
+
+  useEffect(() => {
+    listEmployees().then(setEmployees).catch(() => setEmployeesError("Xodimlar ro'yxatini yuklab bo'lmadi"));
+  }, []);
+
+  const convOf = Object.fromEntries(conversations.map((c) => [c.peer_id, c]));
+  // Latest conversation first, then colleagues you haven't written to, by name.
+  const peers = (employees || [])
+    .filter((e) => e.id !== userId && (e.status !== "suspended" || convOf[e.id]))
+    .sort((a, b) => (convOf[b.id]?.last_at || "").localeCompare(convOf[a.id]?.last_at || "") || a.full_name.localeCompare(b.full_name));
+  const selected = peers.find((p) => p.id === selectedId);
+  const problem = employeesError || error || (!live && "Jonli ulanish uzildi, qayta ulanmoqda. Yangi xabarlar biroz kechikishi mumkin.");
+
   return (
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
       <Topbar title="Xabarlar" subtitle="Suhbatlar" setActive={setActive} />
+      {problem && (
+        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5, background: "rgba(197,106,92,0.08)", padding: "10px 14px", borderRadius: 12 }}>
+          <AlertCircle size={15} style={{ flexShrink: 0 }} /> {problem}
+        </div>
+      )}
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
         <div className="aethion-scroll" style={{ width: 300, flexShrink: 0, minHeight: 0, background: C.card, borderRadius: 24, padding: "14px 10px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", overflowX: "hidden" }}>
-          {CONVERSATIONS.map((c, i) => (
-            <button key={i} onClick={() => setSelected(i)} style={{
-              display: "flex", alignItems: "center", gap: 10, padding: "10px 10px", borderRadius: 14, border: "none", cursor: "pointer", textAlign: "left",
-              background: i === selected ? C.soft : "transparent",
-            }}>
-              <Avatar name={c.name} size={36} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                  <span style={{ color: C.ink, fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                  <span style={{ color: C.sub, fontSize: 10.5, flexShrink: 0 }}>{c.time}</span>
-                </div>
-                <div style={{ color: C.sub, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginTop: 1 }}>{c.last}</div>
-              </div>
-              {c.unread > 0 && (
-                <span style={{ background: C.peri, color: "#fff", fontSize: 10.5, fontWeight: 700, minWidth: 18, height: 18, borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{c.unread}</span>
-              )}
-            </button>
-          ))}
+          {employees === null && !employeesError && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sub, fontSize: 13, padding: 10 }}>
+              <Loader2 size={16} className="aethion-spin" /> Yuklanmoqda...
+            </div>
+          )}
+          {employees && peers.length === 0 && <div style={{ color: C.sub, fontSize: 12.5, padding: 10 }}>Hali boshqa xodim yo'q. Jamoa sahifasidan taklif qiling.</div>}
+          {peers.map((p) => <ConversationRow key={p.id} peer={p} conv={convOf[p.id]} selected={p.id === selectedId} onClick={() => setSelectedId(p.id)} />)}
         </div>
 
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0, background: C.card, borderRadius: 24, display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: `1px solid ${C.line}`, flexShrink: 0 }}>
-            <Avatar name={conv.name} size={38} />
-            <div>
-              <div style={{ color: C.ink, fontWeight: 700, fontSize: 14 }}>{conv.name}</div>
-              <div style={{ color: C.pos, fontSize: 11.5, fontWeight: 600 }}>Onlayn</div>
-            </div>
+        {selected ? <Thread key={selected.id} peer={selected} /> : (
+          <div style={{ flex: 1, minWidth: 0, background: C.card, borderRadius: 24, display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, fontSize: 13 }}>
+            Yozishish uchun chapdan xodimni tanlang
           </div>
-          <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, padding: "20px 24px", display: "flex", flexDirection: "column", gap: 12, overflowY: "auto" }}>
-            {chatFor(conv, selected).map((m, i) => (
-              <div key={i} style={{ display: "flex", justifyContent: m.from === "me" ? "flex-end" : "flex-start" }}>
-                <div style={{
-                  maxWidth: "64%", padding: "10px 14px", borderRadius: 16,
-                  background: m.from === "me" ? C.ink : C.soft,
-                  color: m.from === "me" ? "#fff" : C.ink,
-                  fontSize: 13, lineHeight: 1.5,
-                }}>
-                  {m.text}
-                  <div style={{ fontSize: 10, marginTop: 4, opacity: 0.6 }}>{m.time}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", borderTop: `1px solid ${C.line}`, flexShrink: 0 }}>
-            <div style={{ flex: 1, background: C.soft, borderRadius: 14, padding: "11px 16px", color: C.sub, fontSize: 13 }}>Xabar yozing...</div>
-            <button style={{ width: 42, height: 42, borderRadius: 14, background: C.ink, border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
-              <Send size={16} color="#fff" />
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -2566,6 +2780,7 @@ export default function App() {
       `}</style>
 
       <ProjectsProvider>
+      <MessagesProvider userId={session.user.id}>
       <div style={{ display: "flex", gap: 20, width: "100%", maxWidth: 1800, height: "100%", margin: "0 auto", alignItems: "stretch" }}>
         <Sidebar active={active} setActive={setActive} profile={profile} profileLoading={profileLoading} />
 
@@ -2578,6 +2793,7 @@ export default function App() {
         {active === 6 && <MessagesView setActive={setActive} />}
         {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} setActive={setActive} />}
       </div>
+      </MessagesProvider>
       </ProjectsProvider>
     </div>
   );
