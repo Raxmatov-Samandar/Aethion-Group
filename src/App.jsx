@@ -1,16 +1,18 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import {
   LayoutDashboard, Users, FolderKanban, ListChecks, TrendingUp,
   Wallet, MessageSquare, Settings, LogOut, Search, Plus,
   ArrowUpRight, MoreHorizontal, Bell, CheckCircle2, Target, Clock,
   Star, TrendingDown, Send, Mail, Phone, Building2, Lock, Calendar,
-  Loader2, AlertCircle, UserPlus, X, Pencil, Camera, Eye, EyeOff
+  Loader2, AlertCircle, UserPlus, X, Pencil, Camera, Eye, EyeOff,
+  FolderPlus, Github
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import { onAuthChange, signIn, signOut, updatePassword } from "./lib/auth";
 import { getCurrentProfile } from "./lib/auth";
 import { listEmployees, listDepartments, inviteEmployee, suspendEmployee, updateOwnProfile, uploadAvatar } from "./lib/employees";
+import { listProjects, saveProject, deleteProject, loadGithubInfo, parseRepo } from "./lib/projects";
 
 /* ---------- Design tokens (Zarss-inspired, adapted for Aethion) ---------- */
 const C = {
@@ -86,6 +88,7 @@ const STATUS_STYLE = {
   "To'siqda":        { dot: "#C56A5C", text: "#9A463A" },
   "Tekshiruvda":     { dot: "#7B76C9", text: "#565199" },
   "Rejalashtirilgan":{ dot: "#7B93C9", text: "#3F5A99" },
+  "Yakunlangan":     { dot: "#6E9A3E", text: "#54692F" },
 };
 
 const DIST = [
@@ -122,27 +125,75 @@ const DEPT_DIST = [
   { name: "ZoomSelling", value: 13, color: "#AEC1CC" },
 ];
 
-const PROJECTS = [
-  { name: "AliCargo",    desc: "Xalqaro yetkazib berish va tracking platformasi",   progress: 72, deadline: "28 Iyul 2026",    budget: "$4,200", status: "Jarayonda",       team: ["Dilnoza Yusupova", "Bekzod Rahimov", "Otabek Yo'ldoshev"] },
-  { name: "LingRow",     desc: "AI asosidagi til o'rganish ilovasi",                progress: 58, deadline: "5 Avgust 2026",   budget: "$6,800", status: "Jarayonda",       team: ["Jasur Karimov", "Sarvar Aliyev", "Otabek Yo'ldoshev"] },
-  { name: "AliBrand",    desc: "Brendlar uchun CRM va marketing paneli",            progress: 91, deadline: "20 Iyul 2026",    budget: "$3,100", status: "Tekshiruvda",     team: ["Nigora Tosheva", "Malika Nazarova"] },
-  { name: "ZoomSelling", desc: "Reels va kontent marketing avtomatlashtirish",      progress: 34, deadline: "15 Sentabr 2026", budget: "$2,450", status: "Rejalashtirilgan",team: ["Kamola Saidova", "Malika Nazarova"] },
-];
+// Keys are the project_status enum in 0003_projects.sql.
+const PROJECT_STATUS_LABEL = { in_progress: "Jarayonda", review: "Tekshiruvda", planned: "Rejalashtirilgan", done: "Yakunlangan" };
+const isActiveProject = (p) => p.status === "in_progress" || p.status === "review";
+
+const MONTHS = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
+
+// "2026-08-05" -> "5 Avgust 2026". Split by hand: new Date("2026-08-05") is UTC
+// midnight and shows the previous day west of it.
+function formatDeadline(isoDate) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+function isOverdue(p) {
+  if (!p.deadline || p.status === "done") return false;
+  const [y, m, d] = p.deadline.split("-").map(Number);
+  return new Date(y, m - 1, d + 1) <= new Date();
+}
+
+function lastPushText(isoString) {
+  const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((dayStart(new Date()) - dayStart(new Date(isoString))) / 86_400_000);
+  if (days <= 0) return "bugun yangilangan";
+  if (days === 1) return "kecha yangilangan";
+  if (days < 30) return `${days} kun oldin yangilangan`;
+  if (days < 365) return `${Math.floor(days / 30)} oy oldin yangilangan`;
+  return `${Math.floor(days / 365)} yil oldin yangilangan`;
+}
+
+// One shared list for the Loyihalar page, search, dashboard and CSV report.
+const ProjectsContext = createContext(null);
+
+function ProjectsProvider({ children }) {
+  const [projects, setProjects] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const reload = () => {
+    setLoading(true);
+    setError("");
+    return listProjects()
+      .then(setProjects)
+      .catch((err) => setError(`Loyihalarni yuklab bo'lmadi: ${err.message}`))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { reload(); }, []);
+
+  return <ProjectsContext.Provider value={{ projects, loading, error, reload }}>{children}</ProjectsContext.Provider>;
+}
 
 function csvCell(value) {
   const s = String(value ?? "");
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function buildTeamReportCSV() {
+function buildTeamReportCSV(projects, projectsError) {
   const lines = [];
   lines.push(`Jamoa hisoboti — ${new Date().toLocaleDateString("uz-UZ")}`);
   lines.push("");
 
   lines.push("LOYIHALAR");
-  lines.push(["Nomi", "Tavsif", "Progress", "Muddat", "Byudjet", "Holat"].map(csvCell).join(","));
-  PROJECTS.forEach((p) => {
-    lines.push([p.name, p.desc, `${p.progress}%`, p.deadline, p.budget, p.status].map(csvCell).join(","));
+  lines.push(["Nomi", "Tavsif", "Progress", "Muddat", "Holat"].map(csvCell).join(","));
+  if (projectsError) lines.push(csvCell(projectsError));
+  projects.forEach((p) => {
+    lines.push([
+      p.name, p.description, p.progress === null ? "" : `${p.progress}%`,
+      p.deadline && formatDeadline(p.deadline), PROJECT_STATUS_LABEL[p.status],
+    ].map(csvCell).join(","));
   });
   lines.push("");
 
@@ -167,8 +218,8 @@ function buildTeamReportCSV() {
   return lines.join("\n");
 }
 
-function downloadReportCSV() {
-  const csv = "﻿" + buildTeamReportCSV();
+function downloadReportCSV(projects, projectsError) {
+  const csv = "﻿" + buildTeamReportCSV(projects, projectsError);
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const dateSlug = new Date().toISOString().slice(0, 10);
@@ -181,7 +232,7 @@ function downloadReportCSV() {
   URL.revokeObjectURL(url);
 }
 
-const PROJECT_FILTERS = ["Barchasi", "Jarayonda", "Tekshiruvda", "Rejalashtirilgan"];
+const PROJECT_FILTERS = ["Barchasi", ...Object.values(PROJECT_STATUS_LABEL)];
 
 const PERFORMANCE = [
   { name: "Jasur Karimov",     completed: 34, onTime: 94 },
@@ -292,7 +343,7 @@ function Spark({ color, points }) {
 }
 
 /* ---------- Stat card ---------- */
-function StatCard({ tint, ink, icon: Icon, label, value, delta, spark }) {
+function StatCard({ tint, ink, icon: Icon, label, value, delta, spark, note }) {
   return (
     <div style={{
       background: tint, borderRadius: 22, padding: "18px 20px 16px",
@@ -318,7 +369,9 @@ function StatCard({ tint, ink, icon: Icon, label, value, delta, spark }) {
       </div>
       <div>
         <div style={{ color: ink, fontWeight: 800, fontSize: 30, letterSpacing: "-0.02em" }}>{value}</div>
-        <div style={{ marginTop: 6 }}><Spark color={ink} points={spark} /></div>
+        <div style={{ marginTop: 6 }}>
+          {spark ? <Spark color={ink} points={spark} /> : <div style={{ height: 34, color: ink, fontSize: 12.5, fontWeight: 600, opacity: 0.8 }}>{note}</div>}
+        </div>
       </div>
     </div>
   );
@@ -572,6 +625,7 @@ function Topbar({ title, subtitle, setActive }) {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [employees, setEmployees] = useState([]);
+  const { projects } = useContext(ProjectsContext);
   const [notifOpen, setNotifOpen] = useState(false);
   const [unread, setUnread] = useState(FEED.length);
   const searchRef = useRef(null);
@@ -594,7 +648,7 @@ function Topbar({ title, subtitle, setActive }) {
   const matchedEmployees = q
     ? employees.filter((e) => e.full_name?.toLowerCase().includes(q) || e.position?.toLowerCase().includes(q) || e.email?.toLowerCase().includes(q)).slice(0, 3)
     : [];
-  const matchedProjects = q ? PROJECTS.filter((p) => p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q)).slice(0, 3) : [];
+  const matchedProjects = q ? projects.filter((p) => p.name.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q)).slice(0, 3) : [];
   const matchedTasks = q ? ALL_TASKS.filter((t) => t.task.toLowerCase().includes(q) || t.project.toLowerCase().includes(q) || t.name.toLowerCase().includes(q)).slice(0, 3) : [];
   const hasResults = matchedEmployees.length + matchedProjects.length + matchedTasks.length > 0;
 
@@ -654,7 +708,7 @@ function Topbar({ title, subtitle, setActive }) {
               <div style={{ marginBottom: 4 }}>
                 <div style={{ color: C.sub, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", padding: "6px 12px" }}>LOYIHALAR</div>
                 {matchedProjects.map((p) => (
-                  <SearchResultRow key={p.name} icon={FolderKanban} title={p.name} subtitle={p.desc} onClick={() => goTo(2)} />
+                  <SearchResultRow key={p.id} icon={FolderKanban} title={p.name} subtitle={p.description || PROJECT_STATUS_LABEL[p.status]} onClick={() => goTo(2)} />
                 ))}
               </div>
             )}
@@ -879,15 +933,19 @@ function ReportBadgeIcon({ loading }) {
 
 function DashboardView({ setActive }) {
   const [reportLoading, setReportLoading] = useState(false);
+  const { projects, loading: projectsLoading, error: projectsError } = useContext(ProjectsContext);
 
   useEffect(() => {
-    if (!reportLoading) return;
+    if (!reportLoading || projectsLoading) return;
     const t = setTimeout(() => {
-      downloadReportCSV();
+      downloadReportCSV(projects, projectsError);
       setReportLoading(false);
     }, 2200);
     return () => clearTimeout(t);
-  }, [reportLoading]);
+  }, [reportLoading, projects, projectsLoading, projectsError]);
+
+  // Nothing loaded yet, or loading failed: don't show a misleading 0.
+  const projectsUnknown = projects.length === 0 && (projectsLoading || projectsError);
 
   return (
     <>
@@ -897,8 +955,8 @@ function DashboardView({ setActive }) {
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", gap: 16 }}>
             <StatCard tint={C.sage} ink={C.sageInk} icon={FolderKanban}
-              label="Faol loyihalar" value="4" delta="+1"
-              spark={[2, 3, 2.5, 3.4, 3, 4, 4.2]} />
+              label="Faol loyihalar" value={projectsUnknown ? "—" : String(projects.filter(isActiveProject).length)}
+              note={projectsUnknown ? (projectsLoading ? "Yuklanmoqda..." : "Yuklab bo'lmadi") : `Jami ${projects.length} ta loyiha`} />
             <StatCard tint={C.butter} ink={C.butterInk} icon={ListChecks}
               label="Bajarilgan vazifalar" value="68" delta="+23%"
               spark={[3, 2.2, 3.5, 2.8, 4, 3.6, 4.4]} />
@@ -1215,90 +1273,285 @@ function TeamView({ profile, setActive }) {
 }
 
 /* ---------- View: Loyihalar (Projects) ---------- */
-function ProjectCard({ p }) {
-  const s = STATUS_STYLE[p.status] || { dot: C.sub, text: C.sub };
+const GITHUB_ERROR = {
+  token: "GitHub tokeni yaroqsiz yoki eskirgan",
+  not_found: "Repo topilmadi yoki tokenda ruxsat yo'q",
+  unavailable: "GitHub hozir javob bermadi",
+};
+
+// `info` is undefined while loading, null when the whole request failed.
+function GithubLine({ repo, info }) {
+  const text = info === undefined ? "GitHub tekshirilmoqda..."
+    : info === null ? "GitHub ma'lumoti olinmadi"
+    : info.error ? GITHUB_ERROR[info.error]
+    : [info.pushedAt && lastPushText(info.pushedAt), info.language].filter(Boolean).join(" · ");
   return (
-    <div style={{ background: C.card, borderRadius: 22, padding: "20px 20px 18px", display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-        <div>
-          <div style={{ color: C.ink, fontWeight: 800, fontSize: 16 }}>{p.name}</div>
-          <div style={{ color: C.sub, fontSize: 12.5, marginTop: 3, lineHeight: 1.4 }}>{p.desc}</div>
-        </div>
-        <span style={{ display: "flex", alignItems: "center", gap: 6, background: C.soft, padding: "4px 10px", borderRadius: 20, flexShrink: 0 }}>
-          <span style={{ width: 7, height: 7, borderRadius: 7, background: s.dot }} />
-          <span style={{ color: s.text, fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>{p.status}</span>
-        </span>
-      </div>
-      <div>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-          <span style={{ color: C.sub, fontSize: 11.5 }}>Progress</span>
-          <span style={{ color: C.ink, fontSize: 11.5, fontWeight: 700 }}>{p.progress}%</span>
-        </div>
-        <div style={{ height: 6, borderRadius: 6, background: C.track, overflow: "hidden" }}>
-          <div style={{ width: `${p.progress}%`, height: "100%", borderRadius: 6, background: C.barFill }} />
-        </div>
-      </div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex" }}>
-          {p.team.map((n, i) => (
-            <div key={i} style={{ marginLeft: i === 0 ? 0 : -10, border: `2px solid ${C.card}`, borderRadius: 40 }}>
-              <Avatar name={n} size={30} />
-            </div>
-          ))}
-        </div>
-        <div style={{ textAlign: "right" }}>
-          <div style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{p.budget}</div>
-          <div style={{ color: C.sub, fontSize: 11 }}>{p.deadline}</div>
-        </div>
-      </div>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, borderTop: `1px solid ${C.line}`, paddingTop: 12, color: C.sub, fontSize: 11.5 }}>
+      <Github size={14} style={{ flexShrink: 0 }} />
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
+      <a href={info?.url || `https://github.com/${repo}`} target="_blank" rel="noreferrer" title={repo} aria-label={`${repo} — GitHub'da ochish`} style={{ color: C.ink, display: "flex", flexShrink: 0 }}>
+        <ArrowUpRight size={15} />
+      </a>
     </div>
   );
 }
 
-function ProjectsRail() {
-  const avg = Math.round(PROJECTS.reduce((s, p) => s + p.progress, 0) / PROJECTS.length);
-  const order = ["AliBrand", "AliCargo", "LingRow", "ZoomSelling"];
+function ProjectCard({ p, github, onEdit }) {
+  const label = PROJECT_STATUS_LABEL[p.status];
+  const s = STATUS_STYLE[label];
+  const shown = p.members.slice(0, 5);
+  return (
+    <div style={{ background: C.card, borderRadius: 22, padding: "20px 20px 18px", display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flex: 1 }}>
+        <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+          <div style={{ color: C.ink, fontWeight: 800, fontSize: 16 }}>{p.name}</div>
+          {p.description && <div style={{ color: C.sub, fontSize: 12.5, marginTop: 3, lineHeight: 1.4 }}>{p.description}</div>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 6, background: C.soft, padding: "4px 10px", borderRadius: 20 }}>
+            <span style={{ width: 7, height: 7, borderRadius: 7, background: s.dot }} />
+            <span style={{ color: s.text, fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>{label}</span>
+          </span>
+          {onEdit && (
+            <button onClick={() => onEdit(p)} aria-label={`${p.name} — tahrirlash`} title="Tahrirlash" style={{ border: "none", background: "transparent", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }}>
+              <Pencil size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
+          <span style={{ color: C.sub, fontSize: 11.5 }}>Progress</span>
+          <span style={{ color: p.progress === null ? C.sub : C.ink, fontSize: 11.5, fontWeight: 700 }}>{p.progress === null ? "Kiritilmagan" : `${p.progress}%`}</span>
+        </div>
+        <div style={{ height: 6, borderRadius: 6, background: C.track, overflow: "hidden" }}>
+          <div style={{ width: `${p.progress ?? 0}%`, height: "100%", borderRadius: 6, background: C.barFill }} />
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 34 }}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          {shown.map((m, i) => (
+            <div key={m.id} title={m.full_name} style={{ marginLeft: i === 0 ? 0 : -10, border: `2px solid ${C.card}`, borderRadius: 40 }}>
+              <Avatar name={m.full_name} size={30} src={m.avatar_url} />
+            </div>
+          ))}
+          {p.members.length > shown.length && <span style={{ color: C.sub, fontSize: 11.5, fontWeight: 600, marginLeft: 6 }}>+{p.members.length - shown.length}</span>}
+          {p.members.length === 0 && <span style={{ color: C.sub, fontSize: 11.5 }}>Jamoa belgilanmagan</span>}
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ color: p.deadline ? C.ink : C.sub, fontWeight: p.deadline ? 700 : 400, fontSize: p.deadline ? 13 : 11.5 }}>
+            {p.deadline ? formatDeadline(p.deadline) : "Muddat belgilanmagan"}
+          </div>
+          {isOverdue(p) && <div style={{ color: C.neg, fontSize: 11, fontWeight: 600 }}>Muddati o'tgan</div>}
+        </div>
+      </div>
+      {p.repo && <GithubLine repo={p.repo} info={github} />}
+    </div>
+  );
+}
+
+function ProjectsRail({ projects }) {
+  const measured = projects.filter((p) => p.progress !== null);
+  const avg = measured.length ? `${Math.round(measured.reduce((s, p) => s + p.progress, 0) / measured.length)}%` : "—";
+  const upcoming = projects
+    .filter((p) => p.deadline && p.status !== "done")
+    .sort((a, b) => a.deadline.localeCompare(b.deadline))
+    .slice(0, 5);
   return (
     <>
       <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 16px" }}>
         <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 14 }}>Umumiy holat</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: C.sub, fontSize: 12.5 }}>Jami loyihalar</span>
-            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{PROJECTS.length}</span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: C.sub, fontSize: 12.5 }}>O'rtacha progress</span>
-            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{avg}%</span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: C.sub, fontSize: 12.5 }}>Umumiy byudjet</span>
-            <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>$16,550</span>
-          </div>
+          {[["Jami loyihalar", projects.length], ["Faol loyihalar", projects.filter(isActiveProject).length], ["O'rtacha progress", avg]].map(([label, value]) => (
+            <div key={label} style={{ display: "flex", justifyContent: "space-between" }}>
+              <span style={{ color: C.sub, fontSize: 12.5 }}>{label}</span>
+              <span style={{ color: C.ink, fontWeight: 700, fontSize: 13 }}>{value}</span>
+            </div>
+          ))}
         </div>
       </div>
       <div style={{ background: C.card, borderRadius: 24, padding: "20px 20px 12px" }}>
         <div style={{ color: C.ink, fontWeight: 800, fontSize: 16, marginBottom: 12 }}>Yaqin muddatlar</div>
-        {order.map((name, i) => {
-          const p = PROJECTS.find(x => x.name === name);
-          return (
-            <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderBottom: i < order.length - 1 ? `1px solid ${C.line}` : "none" }}>
-              <div>
-                <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5 }}>{p.name}</div>
-                <div style={{ color: C.sub, fontSize: 11, marginTop: 1 }}>{p.deadline}</div>
-              </div>
-              <Calendar size={15} color={C.sub} />
+        {upcoming.length === 0 && <div style={{ color: C.sub, fontSize: 12.5, paddingBottom: 8 }}>Muddat belgilangan loyiha yo'q</div>}
+        {upcoming.map((p, i) => (
+          <div key={p.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 0", borderBottom: i < upcoming.length - 1 ? `1px solid ${C.line}` : "none" }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ color: C.ink, fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
+              <div style={{ color: isOverdue(p) ? C.neg : C.sub, fontSize: 11, marginTop: 1 }}>{formatDeadline(p.deadline)}{isOverdue(p) && " · muddati o'tgan"}</div>
             </div>
-          );
-        })}
+            <Calendar size={15} color={isOverdue(p) ? C.neg : C.sub} style={{ flexShrink: 0 }} />
+          </div>
+        ))}
       </div>
     </>
   );
 }
 
-function ProjectsView({ setActive }) {
+const PROJECT_FIELD = {
+  width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
+  padding: "10px 14px", fontSize: 13.5, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+};
+const PROJECT_FIELD_LABEL = { display: "block", color: C.sub, fontSize: 11.5, fontWeight: 600, marginBottom: 6 };
+
+// `project` is null when creating a new one.
+function ProjectModal({ project, onClose, onChanged }) {
+  const [name, setName] = useState(project?.name ?? "");
+  const [description, setDescription] = useState(project?.description ?? "");
+  const [status, setStatus] = useState(project?.status ?? "in_progress");
+  const [progress, setProgress] = useState(project?.progress ?? "");
+  const [deadline, setDeadline] = useState(project?.deadline ?? "");
+  const [repo, setRepo] = useState(project?.repo ?? "");
+  const [memberIds, setMemberIds] = useState(project?.members.map((m) => m.id) ?? []);
+  const [employees, setEmployees] = useState([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    listEmployees().then(setEmployees).catch(() => setError("Xodimlar ro'yxatini yuklab bo'lmadi"));
+  }, []);
+
+  const selectable = employees.filter((e) => e.status !== "suspended" || memberIds.includes(e.id));
+  const toggleMember = (id) => setMemberIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+
+  const run = async (action) => {
+    setError("");
+    setBusy(true);
+    try {
+      await action();
+      onChanged();
+    } catch (err) {
+      setError(err.message || "Amal bajarilmadi");
+      setBusy(false);
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const parsedRepo = parseRepo(repo);
+    if (parsedRepo === null) {
+      setError("GitHub repo egasi/nomi ko'rinishida yoki havola bo'lishi kerak");
+      return;
+    }
+    run(() => saveProject({
+      id: project?.id ?? null, name, description, status,
+      progress: progress === "" ? null : Number(progress),
+      deadline: deadline || null, repo: parsedRepo || null, memberIds,
+    }));
+  };
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, background: "rgba(20,20,22,0.45)", zIndex: 50,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+    }} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label={project ? "Loyihani tahrirlash" : "Yangi loyiha"} className="aethion-scroll" style={{ width: "100%", maxWidth: 480, maxHeight: "100%", overflowY: "auto", background: C.card, borderRadius: 24, padding: "24px 24px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {project ? <Pencil size={18} color={C.ink} /> : <FolderPlus size={18} color={C.ink} />}
+            <span style={{ color: C.ink, fontWeight: 800, fontSize: 16 }}>{project ? "Loyihani tahrirlash" : "Yangi loyiha"}</span>
+          </div>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Yopish" style={{ border: "none", background: "transparent", cursor: "pointer", color: C.sub }}>
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <label>
+            <span style={PROJECT_FIELD_LABEL}>Nomi</span>
+            <input required autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Masalan: LingRow" style={PROJECT_FIELD} />
+          </label>
+          <label>
+            <span style={PROJECT_FIELD_LABEL}>Tavsif</span>
+            <textarea rows={2} maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Loyiha nima qiladi" style={{ ...PROJECT_FIELD, resize: "vertical", display: "block" }} />
+          </label>
+          <div style={{ display: "flex", gap: 12 }}>
+            <label style={{ flex: 1.3, minWidth: 0 }}>
+              <span style={PROJECT_FIELD_LABEL}>Holat</span>
+              <select value={status} onChange={(e) => setStatus(e.target.value)} style={PROJECT_FIELD}>
+                {Object.entries(PROJECT_STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <label style={{ flex: 0.8, minWidth: 0 }}>
+              <span style={PROJECT_FIELD_LABEL}>Progress (%)</span>
+              <input type="number" min={0} max={100} step={1} value={progress} onChange={(e) => setProgress(e.target.value)} placeholder="0–100" style={PROJECT_FIELD} />
+            </label>
+            <label style={{ flex: 1.2, minWidth: 0 }}>
+              <span style={PROJECT_FIELD_LABEL}>Muddat</span>
+              <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={PROJECT_FIELD} />
+            </label>
+          </div>
+          <label>
+            <span style={PROJECT_FIELD_LABEL}>GitHub repo (ixtiyoriy)</span>
+            <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="egasi/nomi yoki GitHub havolasi" style={PROJECT_FIELD} />
+          </label>
+          <div role="group" aria-label="Jamoa">
+            <span style={PROJECT_FIELD_LABEL}>Jamoa</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {selectable.map((e) => {
+                const on = memberIds.includes(e.id);
+                return (
+                  <button key={e.id} type="button" aria-pressed={on} onClick={() => toggleMember(e.id)} style={{
+                    display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontFamily: FONT, fontSize: 12, fontWeight: 600,
+                    padding: "4px 12px 4px 4px", borderRadius: 20, border: `1px solid ${on ? C.ink : C.line}`,
+                    background: on ? C.ink : C.soft, color: on ? "#fff" : C.ink,
+                  }}>
+                    <Avatar name={e.full_name} size={22} src={e.avatar_url} /> {e.full_name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {error && (
+            <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0 }} /> {error}
+            </div>
+          )}
+
+          <button type="submit" disabled={busy} style={{
+            marginTop: 4, background: C.ink, color: "#fff", border: "none", borderRadius: 12,
+            padding: "12px 16px", fontWeight: 700, fontSize: 13.5, cursor: busy ? "default" : "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: busy ? 0.7 : 1,
+          }}>
+            {busy && <Loader2 size={15} className="aethion-spin" />}
+            Saqlash
+          </button>
+          {project && (
+            <button type="button" disabled={busy} onClick={() => (confirmDelete ? run(() => deleteProject(project.id)) : setConfirmDelete(true))} style={{
+              border: "none", borderRadius: 12, padding: "10px 16px", fontWeight: 700, fontSize: 12.5, cursor: busy ? "default" : "pointer",
+              background: confirmDelete ? C.neg : "transparent", color: confirmDelete ? "#fff" : C.neg,
+            }}>
+              {confirmDelete ? "Butunlay o'chirilsinmi? Qaytarib bo'lmaydi" : "Loyihani o'chirish"}
+            </button>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ProjectsView({ profile, setActive }) {
+  const { projects, loading, error, reload } = useContext(ProjectsContext);
   const [filter, setFilter] = useState("Barchasi");
-  const items = filter === "Barchasi" ? PROJECTS : PROJECTS.filter(p => p.status === filter);
+  const [editing, setEditing] = useState(undefined); // undefined = closed, null = new project
+  const [github, setGithub] = useState({}); // null = request failed
+
+  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
+  const items = filter === "Barchasi" ? projects : projects.filter((p) => PROJECT_STATUS_LABEL[p.status] === filter);
+
+  // Asked again only when the set of repos changes, not on every edit.
+  const repoKey = [...new Set(projects.map((p) => p.repo).filter(Boolean))].sort().join(",");
+  useEffect(() => {
+    if (!repoKey) return;
+    let cancelled = false;
+    setGithub((g) => g || {});
+    loadGithubInfo()
+      .then((repos) => { if (!cancelled) setGithub(repos); })
+      .catch(() => { if (!cancelled) setGithub(null); });
+    return () => { cancelled = true; };
+  }, [repoKey]);
+
   return (
     <>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 18 }}>
@@ -1307,18 +1560,40 @@ function ProjectsView({ setActive }) {
         <div className="aethion-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18, paddingRight: 4 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <FilterPills value={filter} onChange={setFilter} options={PROJECT_FILTERS} />
-            <IconButton icon={Plus} label="Yangi loyiha" />
+            {isAdmin && <IconButton icon={Plus} label="Yangi loyiha" onClick={() => setEditing(null)} />}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            {items.map((p, i) => <ProjectCard key={i} p={p} />)}
-          </div>
+          {error && (
+            <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12.5, background: "rgba(197,106,92,0.08)", padding: "10px 14px", borderRadius: 12 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0 }} /> {error}
+            </div>
+          )}
+
+          {loading && projects.length === 0 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sub, fontSize: 13, padding: "20px 0" }}>
+              <Loader2 size={16} className="aethion-spin" /> Yuklanmoqda...
+            </div>
+          ) : items.length === 0 ? (
+            !error && <div style={{ color: C.sub, fontSize: 13, padding: "20px 0" }}>{projects.length === 0 ? "Hali loyiha yo'q." : "Bu holatda loyiha yo'q."}</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 16 }}>
+              {items.map((p) => <ProjectCard key={p.id} p={p} github={github && github[p.repo]} onEdit={isAdmin ? setEditing : undefined} />)}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="aethion-scroll" style={{ width: 316, flexShrink: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column", gap: 18 }}>
-        <ProjectsRail />
+        <ProjectsRail projects={projects} />
       </div>
+
+      {editing !== undefined && (
+        <ProjectModal
+          project={editing}
+          onClose={() => setEditing(undefined)}
+          onChanged={() => { setEditing(undefined); reload(); }}
+        />
+      )}
     </>
   );
 }
@@ -2282,18 +2557,20 @@ export default function App() {
         @keyframes aethion-spin { to { transform: rotate(360deg); } }
       `}</style>
 
+      <ProjectsProvider>
       <div style={{ display: "flex", gap: 20, width: "100%", maxWidth: 1800, height: "100%", margin: "0 auto", alignItems: "stretch" }}>
         <Sidebar active={active} setActive={setActive} profile={profile} profileLoading={profileLoading} />
 
         {active === 0 && <DashboardView setActive={setActive} />}
         {active === 1 && <TeamView profile={profile} setActive={setActive} />}
-        {active === 2 && <ProjectsView setActive={setActive} />}
+        {active === 2 && <ProjectsView profile={profile} setActive={setActive} />}
         {active === 3 && <TasksView setActive={setActive} />}
         {active === 4 && <PerformanceView setActive={setActive} />}
         {active === 5 && <FinanceView setActive={setActive} />}
         {active === 6 && <MessagesView setActive={setActive} />}
         {active === 7 && <SettingsView profile={profile} onProfileUpdated={refreshProfile} setActive={setActive} />}
       </div>
+      </ProjectsProvider>
     </div>
   );
 }
