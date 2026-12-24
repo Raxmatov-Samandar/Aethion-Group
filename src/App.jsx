@@ -1586,6 +1586,7 @@ function MessagesView({ setActive }) {
 function ChangePasswordForm({ onDone }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -1613,15 +1614,36 @@ function ChangePasswordForm({ onDone }) {
 
   const fieldStyle = {
     width: "100%", background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12,
-    padding: "10px 14px", fontSize: 13, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
+    padding: "10px 40px 10px 14px", fontSize: 13, color: C.ink, fontFamily: FONT, boxSizing: "border-box",
   };
+
+  // One switch for both fields, so the two entries can be compared.
+  const eyeButton = (
+    <button
+      type="button" onClick={() => setShowPassword((v) => !v)}
+      aria-label={showPassword ? "Parolni yashirish" : "Parolni ko'rsatish"}
+      style={{
+        position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
+        border: "none", background: "transparent", cursor: "pointer", color: C.sub,
+        padding: 4, display: "flex", alignItems: "center",
+      }}
+    >
+      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+    </button>
+  );
 
   return (
     <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 0" }}>
-      <input type="password" required placeholder="Yangi parol" value={newPassword}
-        onChange={(e) => setNewPassword(e.target.value)} style={fieldStyle} />
-      <input type="password" required placeholder="Parolni takrorlang" value={confirmPassword}
-        onChange={(e) => setConfirmPassword(e.target.value)} style={fieldStyle} />
+      <div style={{ position: "relative" }}>
+        <input type={showPassword ? "text" : "password"} required placeholder="Yangi parol" value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)} style={fieldStyle} />
+        {eyeButton}
+      </div>
+      <div style={{ position: "relative" }}>
+        <input type={showPassword ? "text" : "password"} required placeholder="Parolni takrorlang" value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)} style={fieldStyle} />
+        {eyeButton}
+      </div>
       {error && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.neg, fontSize: 12 }}>
           <AlertCircle size={14} /> {error}
